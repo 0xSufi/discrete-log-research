@@ -326,6 +326,9 @@ class TrackService:
         item["contributor"] = item.pop("handle")
         for key in ("spec", "counterexample", "falsification", "axioms", "attempts", "seeds"):
             item[key] = self.loads(item.pop(key + "_json"))
+        from dlog_discovery.latex import spec_to_latex
+
+        item["statement_latex"] = spec_to_latex(item["spec"]) if isinstance(item["spec"], dict) else None
         return item
 
     # ================================================================== rho

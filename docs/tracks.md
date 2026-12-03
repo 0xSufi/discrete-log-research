@@ -57,7 +57,9 @@ See [`lean/README.md`](../lean/README.md) for the theorem-by-theorem map to the 
 
 Read endpoints:
 - `GET /api/conjectures` (counts and a list)
-- `GET /api/conjectures/{id}` (full record, including the proof file)
+- `GET /api/conjectures/{id}` (full record, including the proof file and `statement_latex`,
+  the parsed spec rendered as a LaTeX formula by `dlog_discovery.latex`; the dashboard
+  typesets it with a vendored KaTeX and falls back to the plain-text statement)
 
 The dashboard section is *Conjectures*.
 

@@ -64,6 +64,8 @@ def test_coordinator_rechecks_and_awards_points(app_client):
     response = app_client.post("/api/conjectures", json={**record, "model": "test"}, headers=headers)
     assert response.status_code == 201, response.text
     assert response.json()["status"] == "falsified" and response.json()["points"] > 0
+    detail = app_client.get(f"/api/conjectures/{response.json()['id']}").json()
+    assert detail["statement_latex"] and detail["statement_latex"].startswith(r"\forall\, n \in \{")
     # a forged counterexample is not accepted
     forged = {**record, "conjecture": None, "raw": {**FALSE_CONJ, "relation": "<="},
               "counterexample": record["counterexample"]}

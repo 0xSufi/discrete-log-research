@@ -1068,6 +1068,12 @@
     return proofChecks;
   }
 
+  function mathBlock(latex) {
+    if (!latex || !window.katex) return null;
+    const el = h("div", { class: "math-block" });
+    try { window.katex.render(latex, el, { displayMode: true, throwOnError: true }); return el; }
+    catch { return null; }
+  }
   function showConjecture(c) {
     const spec = c.spec || {};
     const verdict = {
@@ -1092,7 +1098,8 @@
     }).catch(() => {});
     const nodes = [
       h("div", { class: `callout ${verdict[0]}` }, verdict[1], c.server_note && !["proved", "falsified"].includes(c.status) ? ` ${c.server_note}` : "", c.status === "proved" && (c.axioms || []).some((a) => a.includes("native_decide")) ? " Evaluated with native_decide (trusts the Lean compiler)." : ""),
-      c.statement ? section("Statement", h("p", {}, c.statement)) : null,
+      c.statement || c.statement_latex ? section("Statement", mathBlock(c.statement_latex),
+        c.statement ? h("p", { class: c.statement_latex ? "muted small" : "" }, c.statement) : null) : null,
       section("Machine form", facts([["Quantity", spec.quantity], ["Relation", spec.relation], ["Right-hand side", spec.rhs ? JSON.stringify(spec.rhs) : null],
         ["Factor base", spec.factor_base ? JSON.stringify(spec.factor_base) : null], ["Curve B", spec.B], ["n range", spec.n_range ? spec.n_range.join(" … ") : null],
         ["Model", c.model], ["Seeds", (c.seeds || []).join(", ")], ["By", c.contributor], ["Points", c.points]])),

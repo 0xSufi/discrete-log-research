@@ -19,4 +19,4 @@ dlog-server = "dlog_research.__main__:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-dlog_research = ["program.md", "static/*", "grobner/*"]
+dlog_research = ["program.md", "static/*", "static/vendor/katex/*", "static/vendor/katex/fonts/*", "grobner/*"]
