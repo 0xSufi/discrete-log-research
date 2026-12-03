@@ -86,11 +86,14 @@
           </div>
         </div>
         <div class="pool">
-          <div class="pool-head"><h3>Hardware pool by GPU architecture</h3><span class="muted small" id="pool-total"></span></div>
+          <div class="pool-head"><h3>Hardware pool</h3><span class="muted small" id="pool-total"></span></div>
           <div class="pool-body">
-            <div class="donut-wrap"><svg class="donut" id="pool-donut" viewBox="0 0 120 120" role="img"></svg>
-              <div class="donut-center"><b id="pool-count">0</b><span>devices</span></div></div>
+            <figure class="pool-fig"><div class="donut-wrap"><svg class="donut" id="pool-donut" viewBox="0 0 120 120" role="img"></svg>
+              <div class="donut-center"><b id="pool-count">0</b><span>devices</span></div></div><figcaption>GPU architecture</figcaption></figure>
             <ul class="pool-legend" id="pool-legend"></ul>
+            <figure class="pool-fig proc"><div class="donut-wrap sm"><svg class="donut" id="proc-donut" viewBox="0 0 120 120" role="img"></svg>
+              <div class="donut-center"><b id="proc-pct">—</b><span>on GPU</span></div></div><figcaption>Processor</figcaption>
+              <ul class="proc-legend" id="proc-legend"></ul></figure>
           </div>
         </div>
       </div>
@@ -261,8 +264,13 @@
           <form class="panel lite-step" id="mcp-form" autocomplete="off">
             <div class="step-title"><span class="step-n">1</span><h2>Who is contributing?</h2></div>
             <label>Your handle <input name="handle" required maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{1,31}" placeholder="e.g. ada"></label>
-            <label>The model you will connect <input name="model" required maxlength="120" placeholder="e.g. claude-opus-5-5, gpt-5, qwen3-32b"></label>
-            <label>Model size (optional) <input name="params" maxlength="20" placeholder="e.g. 32B, if not in the name"></label>
+            <div class="field"><label for="model-input">The model you will connect</label>
+              <div class="combo" id="model-combo">
+                <input id="model-input" name="model" required maxlength="120" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="model-list" placeholder="Search: Claude, GPT, Qwen, Llama…" autocomplete="off" spellcheck="false">
+                <span class="combo-caret" aria-hidden="true">▾</span>
+                <ul class="combo-list" id="model-list" role="listbox" hidden></ul>
+              </div></div>
+            <label>Model size <input name="params" maxlength="20" placeholder="filled in from the model; e.g. 32B or 30B-A3B"></label>
             <button type="submit" class="btn">Create my connection</button>
             <p class="muted small">This creates a private key for your AI, so its results are credited to you and shown with its model and size on the Leaderboard. Prefer not to? Connect to <code id="mcp-plain-url"></code> without a key, and your AI will sign itself up with the <code>join</code> tool.</p>
           </form>
@@ -307,6 +315,7 @@
         <div class="panel-head"><div><h2>Run an AI model in this tab</h2>
           <p class="muted small">A small language model runs on your GPU right here (WebGPU, nothing to install). Each round the tab computes exact values for a factor base, the model looks for a formula that fits them, and the coordinator refutes or proves its conjecture, credited to you and the model.</p></div>
           <span class="badge" id="llm-state">idle</span></div>
+        <p class="llm-cpu-note small" id="llm-cpu-note" hidden><b>No usable GPU here, so the model runs on your CPU.</b> Expect a few tokens a second; on a computer with a GPU, Chrome, Edge, Safari 26+ or Firefox 141+ can run larger models much faster.</p>
         <div class="llm-models" id="llm-models" role="radiogroup" aria-label="Model to run"></div>
         <div class="llm-controls">
           <button type="button" class="btn" id="llm-toggle">Download and start</button>
@@ -322,7 +331,7 @@
         </div>
         <div class="llm-io" id="llm-io" hidden>
           <div class="llm-task" id="llm-task"></div>
-          <pre class="llm-stream" id="llm-stream" aria-live="polite"></pre>
+          <div class="llm-out"><div class="llm-io-label"><b>Model output</b></div><pre class="llm-stream" id="llm-stream" aria-live="polite"></pre></div>
           <div class="llm-verdict" id="llm-verdict"></div>
           <ol class="llm-log" id="llm-log"></ol>
         </div>

@@ -1,6 +1,9 @@
 "use strict";
 (() => {
   const REFRESH_MS = 10_000;
+  // worker scripts get the page's asset version, so a deploy never leaves a browser on an old worker
+  const ASSET_V = (() => { try { return new URL(document.currentScript.src).searchParams.get("v") || ""; } catch { return ""; } })();
+  const asset = (path) => (ASSET_V ? `${path}?v=${ASSET_V}` : path);
   const $ = (id) => document.getElementById(id);
   const state = { dash: null, conjectures: null, lean: null, filters: { conj: "all", rho: "all", solver: "all" }, search: "", updated: 0, failed: false };
 
@@ -294,6 +297,26 @@
       at += len;
     });
     svg.replaceChildren(...ring);
+    // second donut: devices with a GPU vs CPU only
+    const cpu = pool.find((g) => g.label === "CPU only") || { devices: 0, live: 0 };
+    const gpu = { devices: total - cpu.devices, live: pool.reduce((n, g) => n + g.live, 0) - cpu.live };
+    const procSvg = $("proc-donut");
+    const procParts = [svgEl("circle", { class: "donut-track", cx: 60, cy: 60, r: R })];
+    let pAt = 0;
+    for (const [part, cls, label] of [[gpu, "proc-gpu", "GPU"], [cpu, "s6", "CPU only"]]) {
+      const len = total ? (part.devices / total) * C : 0;
+      if (!len) continue;
+      const arc = svgEl("circle", { class: `donut-seg ${cls}`, cx: 60, cy: 60, r: R, "stroke-dasharray": `${Math.max(0.5, len - (gpu.devices && cpu.devices ? gap : 0))} ${C}`,
+        "stroke-dashoffset": -pAt, transform: "rotate(-90 60 60)" });
+      arc.appendChild(svgEl("title", {})).textContent = `${label}: ${int(part.devices)} (${int(part.live)} live now)`;
+      procParts.push(arc);
+      pAt += len;
+    }
+    procSvg.replaceChildren(...procParts);
+    procSvg.setAttribute("aria-label", `GPU ${gpu.devices}, CPU only ${cpu.devices}`);
+    $("proc-pct").textContent = total ? pctText((100 * gpu.devices) / total) : "—";
+    $("proc-legend").replaceChildren(h("li", {}, h("span", { class: "sw proc-gpu" }), "GPU", h("b", {}, int(gpu.devices))),
+      h("li", {}, h("span", { class: "sw s6" }), "CPU only", h("b", {}, int(cpu.devices))));
     $("pool-legend").replaceChildren(...(pool.length ? pool.map((g, i) => h("li", { title: g.includes ? g.includes.join(", ") : "" },
       h("span", { class: `sw ${g.label === "CPU only" ? "s6" : `s${i + 1}`}` }), h("span", { class: "pl-name" }, g.label),
       h("span", { class: "pl-pct" }, pctText((100 * g.devices) / total)), h("b", {}, int(g.devices)),
@@ -1098,7 +1121,7 @@
   }
   function runOnce(task, walk, seconds) {
     return new Promise((resolve, reject) => {
-      if (!walker.worker) walker.worker = new Worker(walker.engine === "webgpu" ? "/static/dp-gpu-worker.js" : "/static/dp-worker.js");
+      if (!walker.worker) walker.worker = new Worker(asset(walker.engine === "webgpu" ? "/static/dp-gpu-worker.js" : "/static/dp-worker.js"));
       walker.worker.onmessage = (event) => resolve(event.data);
       walker.worker.onerror = (event) => reject(new Error(event.message || "walker failed"));
       walker.worker.postMessage({ task, walk, seconds, maxPoints: 20000 });
@@ -1316,6 +1339,12 @@
     { id: "Qwen3.5-4B-q4f16_1-MLC", name: "Qwen3.5-4B", params: "4B", gpu: 3.9, note: "Smarter; a recent GPU" },
     { id: "Qwen3.5-9B-q4f16_1-MLC", name: "Qwen3.5-9B", params: "9B", gpu: 6.4, note: "Best; 8 GB+ GPU memory" },
   ];
+  // without a usable GPU the model runs on the CPU (llama.cpp in WebAssembly): only a small one is practical
+  const WLLAMA = "/static/vendor/wllama/4.0.0/index.js";
+  const CPU_MODELS = [
+    { id: "cpu:Qwen3.5-0.8B-Q4_K_M", name: "Qwen3.5-0.8B", params: "0.8B", cpu: true, size: 0.53, note: "Runs on the CPU",
+      url: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf" },
+  ];
   const LLM_LABELS = ["Download and start", "Start", "Loading…", "Stop"];
   const QUANTITIES = [
     ["decomp2_count", "the number of targets x in F_{2^n} that decompose as P1 ± P2 ± X = 0 with x1, x2 in V (t = 2)"],
@@ -1335,7 +1364,8 @@
     title: { type: "string" }, statement: { type: "string" }, relation: { type: "string", enum: ["==", "<=", ">=", "<", ">"] },
     rhs: { type: "string" }, n_lo: { type: "integer" }, n_hi: { type: "integer" } }, required: ["title", "statement", "relation", "rhs", "n_lo", "n_hi"] };
   const bm = { engine: null, loadedId: null, running: false, busy: false, tally: { n: 0, falsified: 0, proved: 0, survived: 0, invalid: 0 }, tps: 0, reported: 0 };
-  const bmModel = () => BROWSER_MODELS.find((m) => m.id === (localStorage.getItem("dlog.llm.model") || BROWSER_MODELS[1].id)) || BROWSER_MODELS[1];
+  const bmModels = () => (bm.gpu === false ? CPU_MODELS : BROWSER_MODELS);
+  const bmModel = () => { const list = bmModels(); return list.find((m) => m.id === localStorage.getItem("dlog.llm.model")) || list[list === CPU_MODELS ? 0 : 1]; };
   function bmState(text, tone) { const n = $("llm-state"); n.textContent = text; n.title = text; n.className = `badge b-${tone || "neutral"}`; }
   function bmButton() {
     setLabel($("llm-toggle"), LLM_LABELS, bm.running ? "Stop" : bm.busy ? "Loading…" : bm.loadedId === bmModel().id ? "Start" : "Download and start");
@@ -1343,10 +1373,74 @@
   }
   function renderBrowserModels() {
     const chosen = bmModel();
-    $("llm-models").replaceChildren(...BROWSER_MODELS.map((m) => h("button", { type: "button", role: "radio", class: "llm-model", "aria-checked": String(m.id === chosen.id),
+    $("llm-cpu-note").hidden = bm.gpu !== false;
+    $("llm-models").replaceChildren(...bmModels().map((m) => h("button", { type: "button", role: "radio", class: "llm-model", "aria-checked": String(m.id === chosen.id),
       disabled: bm.running || bm.busy ? "" : null, onclick: () => { localStorage.setItem("dlog.llm.model", m.id); renderBrowserModels(); bmButton(); } },
-      h("b", {}, m.name), h("span", { class: "size-pill" }, m.params), h("span", { class: "llm-mem" }, `~${m.gpu} GB GPU memory`), h("span", { class: "muted small" }, m.note))));
+      h("b", {}, m.name), h("span", { class: "size-pill" }, m.params), h("span", { class: "llm-mem" }, m.cpu ? `${m.size} GB download · CPU` : `~${m.gpu} GB GPU memory`), h("span", { class: "muted small" }, m.note))));
   }
+  // Lite: searchable model list; sizes are the published parameter counts (total-Aactive for MoE)
+  const MODEL_CATALOG = [
+    ["Anthropic", [["claude-opus-5-5", "Claude Opus 5.5"], ["claude-sonnet-5-5", "Claude Sonnet 5.5"], ["claude-haiku-5-5", "Claude Haiku 5.5"], ["claude-fable-5-2", "Claude Fable 5.2"]]],
+    ["OpenAI", [["gpt-5", "GPT-5"], ["gpt-5-mini", "GPT-5 mini"], ["gpt-oss-120b", "gpt-oss-120b", "117B-A5.1B"], ["gpt-oss-20b", "gpt-oss-20b", "21B-A3.6B"]]],
+    ["Google", [["gemini-2.5-pro", "Gemini 2.5 Pro"], ["gemini-2.5-flash", "Gemini 2.5 Flash"], ["gemma-3-27b", "Gemma 3 27B", "27B"], ["gemma-3-12b", "Gemma 3 12B", "12B"], ["gemma-3-4b", "Gemma 3 4B", "4B"]]],
+    ["xAI", [["grok-4", "Grok 4"]]],
+    ["Qwen", [["qwen3-235b-a22b", "Qwen3 235B-A22B", "235B-A22B"], ["qwen3-coder-480b-a35b", "Qwen3-Coder 480B-A35B", "480B-A35B"], ["qwen3-next-80b-a3b", "Qwen3-Next 80B-A3B", "80B-A3B"],
+      ["qwen3-32b", "Qwen3 32B", "32B"], ["qwen3-30b-a3b", "Qwen3 30B-A3B", "30B-A3B"], ["qwen3-14b", "Qwen3 14B", "14B"], ["qwen3-8b", "Qwen3 8B", "8B"], ["qwen3-4b", "Qwen3 4B", "4B"],
+      ["qwen3.5-9b", "Qwen3.5 9B", "9B"], ["qwen3.5-4b", "Qwen3.5 4B", "4B"], ["qwen3.5-2b", "Qwen3.5 2B", "2B"], ["qwen3.5-0.8b", "Qwen3.5 0.8B", "0.8B"]]],
+    ["DeepSeek", [["deepseek-v3", "DeepSeek-V3", "671B-A37B"], ["deepseek-r1", "DeepSeek-R1", "671B-A37B"]]],
+    ["Meta", [["llama-4-maverick", "Llama 4 Maverick", "400B-A17B"], ["llama-4-scout", "Llama 4 Scout", "109B-A17B"], ["llama-3.3-70b", "Llama 3.3 70B", "70B"], ["llama-3.1-405b", "Llama 3.1 405B", "405B"], ["llama-3.1-8b", "Llama 3.1 8B", "8B"]]],
+    ["Mistral", [["mistral-small-3.1", "Mistral Small 3.1", "24B"], ["magistral-small", "Magistral Small", "24B"], ["devstral-small", "Devstral Small", "24B"], ["mistral-nemo", "Mistral NeMo", "12B"], ["mixtral-8x7b", "Mixtral 8x7B", "47B-A13B"]]],
+    ["Moonshot", [["kimi-k2", "Kimi K2", "1T-A32B"]]],
+    ["Zhipu", [["glm-4.5", "GLM-4.5", "355B-A32B"], ["glm-4.5-air", "GLM-4.5-Air", "106B-A12B"]]],
+    ["MiniMax", [["minimax-m2", "MiniMax-M2", "230B-A10B"]]],
+    ["Microsoft", [["phi-4", "Phi-4", "14B"], ["phi-4-mini", "Phi-4-mini", "3.8B"]]],
+  ].flatMap(([vendor, models]) => models.map(([id, name, size]) => ({ id, name, vendor, size: size || null })));
+  function initModelCombo() {
+    const input = $("model-input"), list = $("model-list"), form = $("mcp-form");
+    let active = -1, shown = [];
+    const fill = (m) => {
+      input.value = m.id;
+      form.elements.params.value = m.size || "";
+      form.elements.params.placeholder = m.size ? "" : "not published by the vendor";
+      close();
+    };
+    const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); };
+    const mark = (i) => {
+      active = i;
+      [...list.querySelectorAll("[role=option]")].forEach((li, j) => li.setAttribute("aria-selected", String(j === i)));
+      const node = list.querySelector(`#mo-${i}`);
+      if (node) { input.setAttribute("aria-activedescendant", node.id); node.scrollIntoView({ block: "nearest" }); }
+    };
+    const open = () => {
+      const q = input.value.trim().toLowerCase();
+      const words = q.split(/\s+/).filter(Boolean);
+      shown = MODEL_CATALOG.filter((m) => words.every((w) => `${m.name} ${m.id} ${m.vendor}`.toLowerCase().includes(w)));
+      const custom = q && !MODEL_CATALOG.some((m) => m.id === q) ? [{ id: input.value.trim(), name: `Use “${input.value.trim()}”`, vendor: "Other", size: null, custom: true }] : [];
+      shown = [...shown, ...custom];
+      const nodes = [];
+      let vendor = null;
+      shown.forEach((m, i) => {
+        if (m.vendor !== vendor) { vendor = m.vendor; nodes.push(h("li", { class: "combo-group", role: "presentation" }, vendor)); }
+        nodes.push(h("li", { id: `mo-${i}`, role: "option", "aria-selected": "false", class: m.custom ? "custom" : "",
+          onmousedown: (e) => { e.preventDefault(); fill(m); } },
+          h("span", { class: "mo-name" }, m.name), h("span", { class: "mo-size" }, m.custom ? "" : m.size || "closed")));
+      });
+      list.replaceChildren(...(nodes.length ? nodes : [h("li", { class: "combo-empty" }, "No match")]));
+      list.hidden = false; input.setAttribute("aria-expanded", "true");
+      mark(shown.length ? 0 : -1);
+    };
+    input.addEventListener("focus", open);
+    input.addEventListener("input", () => { form.elements.params.value = ""; open(); });
+    input.addEventListener("blur", () => { setTimeout(close, 0); const m = MODEL_CATALOG.find((x) => x.id === input.value.trim().toLowerCase()); if (m && !form.elements.params.value) form.elements.params.value = m.size || ""; });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") { e.preventDefault(); if (list.hidden) open(); else mark(Math.min(shown.length - 1, active + 1)); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); mark(Math.max(0, active - 1)); }
+      else if (e.key === "Enter" && !list.hidden && active >= 0) { e.preventDefault(); fill(shown[active]); }
+      else if (e.key === "Escape") close();
+    });
+    $("model-combo").querySelector(".combo-caret").addEventListener("mousedown", (e) => { e.preventDefault(); input.focus(); if (list.hidden) open(); else close(); });
+  }
+
   async function mcpTool(name, args) {
     const id = await ensureIdentity();
     const response = await fetch("/mcp", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${id.token}` },
@@ -1383,13 +1477,14 @@
     stream.textContent = "";
     const started = performance.now();
     let tokens = 0, text = "", usage = null;
-    const chunks = await bm.engine.chat.completions.create({
-      messages: [{ role: "system", content: "You are a careful mathematician who finds exact patterns in data. Reply with JSON only." }, { role: "user", content: user }],
-      stream: true, stream_options: { include_usage: true }, temperature: 0.8, max_tokens: 320,
-      response_format: { type: "json_object", schema: JSON.stringify(PROPOSAL_SCHEMA) }, extra_body: { enable_thinking: false },
-    });
+    const messages = [{ role: "system", content: "You are a careful mathematician who finds exact patterns in data. Reply with JSON only." },
+      { role: "user", content: user }];
+    const chunks = bm.kind === "cpu"
+      ? await bm.engine.createChatCompletion({ messages, stream: true, temperature: 0.8, max_tokens: 320, chat_template_kwargs: { enable_thinking: false } })
+      : await bm.engine.chat.completions.create({ messages, stream: true, stream_options: { include_usage: true }, temperature: 0.8, max_tokens: 320,
+        response_format: { type: "json_object", schema: JSON.stringify(PROPOSAL_SCHEMA) }, extra_body: { enable_thinking: false } });
     for await (const chunk of chunks) {
-      if (!bm.running) { bm.engine.interruptGenerate(); break; }
+      if (!bm.running) { if (bm.kind !== "cpu") bm.engine.interruptGenerate(); break; }
       const delta = chunk.choices && chunk.choices[0] && chunk.choices[0].delta && chunk.choices[0].delta.content;
       if (delta) { text += delta; tokens++; stream.textContent = text.replace(/<think>\s*(<\/think>)?\s*/g, "").trimStart(); }
       if (chunk.usage) usage = chunk.usage;
@@ -1416,7 +1511,7 @@
       try {
         bmState("exploring", "accent");
         const x = await bmExperiment();
-        $("llm-task").replaceChildren(h("b", {}, x.fbText), h("span", { class: "muted" }, ` · ${x.quantity}`), h("pre", {}, x.rows.join("\n")));
+        $("llm-task").replaceChildren(h("div", { class: "llm-io-label", title: `${x.fbText} · ${x.quantity}` }, h("b", {}, x.fbText), h("span", { class: "muted" }, ` · ${x.quantity}`)), h("pre", {}, x.rows.join("\n")));
         bmState("thinking", "accent");
         const p = await bmPropose(x, avoid.slice(-6));
         if (!bm.running) break;
@@ -1455,8 +1550,30 @@
   }
   async function bmStart() {
     const model = bmModel();
-    if (walker.engine !== "webgpu" && !(await probeGpu()).ok) { toast("This needs WebGPU with a hardware GPU; see the note in the walker panel."); return; }
     await ensureIdentity();
+    if (bm.loadedId !== model.id && model.cpu) {
+      bm.busy = true; bmButton(); renderBrowserModels();
+      $("llm-progress").hidden = false;
+      bmState("downloading", "accent");
+      try {
+        const lib = await import(WLLAMA);
+        if (bm.engine && bm.kind === "cpu") await bm.engine.exit();
+        bm.engine = new lib.Wllama({ default: "/static/vendor/wllama/4.0.0/wllama.wasm" });
+        bm.kind = "cpu";
+        await bm.engine.loadModelFromUrl(model.url, { n_ctx: 2048, n_gpu_layers: 0, progressCallback: ({ loaded, total }) => {
+          $("llm-bar").style.width = `${total ? Math.round((100 * loaded) / total) : 0}%`;
+          $("llm-progress-text").textContent = `Downloading ${model.name}: ${(loaded / 1e6).toFixed(0)} of ${(total / 1e6).toFixed(0)} MB (cached after the first time)`;
+        } });
+        bm.loadedId = model.id;
+        $("llm-progress-text").textContent = "";
+      } catch (error) {
+        bm.busy = false; bmButton(); renderBrowserModels(); bmState("error", "bad");
+        $("llm-progress-text").textContent = `Could not load the model: ${(error && (error.message || String(error))) || "unknown error"}`;
+        return;
+      }
+      bm.busy = false;
+      $("llm-progress").hidden = true;
+    }
     if (bm.loadedId !== model.id) {
       bm.busy = true; bmButton(); renderBrowserModels();
       $("llm-progress").hidden = false;
@@ -1466,8 +1583,9 @@
         const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
         const modelId = adapter && adapter.features.has("shader-f16") ? model.id : model.id.replace("q4f16_1", "q4f32_1");
         const lib = await import(WEBLLM);
-        if (bm.engine) { await bm.engine.unload(); bm.engine = null; }
-        const worker = new Worker("/static/llm-worker.js", { type: "module" });
+        if (bm.engine) { await (bm.kind === "cpu" ? bm.engine.exit() : bm.engine.unload()); bm.engine = null; }
+        bm.kind = "webgpu";
+        const worker = new Worker(asset("/static/llm-worker.js"), { type: "module" });
         bm.engine = await lib.CreateWebWorkerMLCEngine(worker, modelId, { initProgressCallback: (r) => {
           $("llm-bar").style.width = `${Math.round(100 * (r.progress || 0))}%`;
           $("llm-progress-text").textContent = r.text ? r.text.replace(/\s+/g, " ").slice(0, 140) : "";
@@ -1482,7 +1600,7 @@
       $("llm-progress").hidden = true;
     }
     authed("/api/workers/profile", { llm: model.name, llm_meta: { id: model.name, params: parseFloat(model.params), params_source: "declared",
-      host: { local: true, declared: `browser · WebGPU${walker.adapter ? ` · ${walker.adapter}` : ""}` } } }).catch(() => {});
+      host: { local: true, declared: model.cpu ? `browser · CPU (${navigator.hardwareConcurrency || "?"} threads)` : `browser · WebGPU${walker.adapter ? ` · ${prettyGpu(walker.adapter)}` : ""}` } } }).catch(() => {});
     bm.running = true;
     $("llm-live").hidden = false; $("llm-io").hidden = false;
     bmButton(); renderBrowserModels();
@@ -1490,12 +1608,13 @@
   }
   function bmStop() {
     bm.running = false;
-    if (bm.engine) bm.engine.interruptGenerate();
+    if (bm.engine && bm.kind !== "cpu") bm.engine.interruptGenerate();
     bmButton(); renderBrowserModels();
   }
   function initBrowserModel() {
     renderBrowserModels();
     bmButton();
+    probeGpu().then((result) => { bm.gpu = result.ok; bm.gpuReason = result.reason; renderBrowserModels(); bmButton(); }); // no GPU: offer the CPU model
     $("llm-toggle").addEventListener("click", () => (bm.running ? bmStop() : bmStart().catch((error) => toast(error.message))));
   }
 
@@ -1644,6 +1763,7 @@
     $("device-summary").textContent = describeDevice(deviceInfo());
     $("share-device").addEventListener("change", reportDevice);
     power.init();
+    initModelCombo();
     initBrowserModel();
     setLabel($("walk-toggle"), WALK_LABELS, "Start contributing");
     $("welcome-close").addEventListener("click", dismissWelcome);

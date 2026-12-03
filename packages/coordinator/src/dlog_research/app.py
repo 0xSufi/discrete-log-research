@@ -61,6 +61,10 @@ def create_app(database_path: str | None = None, service: ResearchService | None
                 analytics.record(kind, client_ip(request), request.headers.get("user-agent", ""), request.headers.get("cf-ipcountry"))
             except Exception:  # statistics must never break a request
                 pass
+        # cross-origin isolation lets the in-browser CPU model use several threads (SharedArrayBuffer);
+        # worker scripts must carry the same headers or an isolated page may not start them
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Cross-Origin-Embedder-Policy"] = "credentialless"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Frame-Options"] = "DENY"
