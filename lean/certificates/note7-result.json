@@ -1,0 +1,136 @@
+{
+  "attempt": {
+    "assignment": 1777967,
+    "attempt": 16,
+    "coordinate_valid": true,
+    "curve_certificate": {
+      "factor_points": [
+        {
+          "x": 2,
+          "y": 3039
+        },
+        {
+          "x": 11,
+          "y": 1128
+        },
+        {
+          "x": 1,
+          "y": 72
+        }
+      ],
+      "first_sum_is_infinity": true,
+      "intermediate": {
+        "x": 303,
+        "y": 1363
+      },
+      "second_sum_is_infinity": true,
+      "target": {
+        "x": 487,
+        "y": 2047
+      },
+      "valid": true
+    },
+    "decoded": {
+      "u1": 303,
+      "x1": 2,
+      "x2": 11,
+      "x3": 1
+    },
+    "direct_s3": {
+      "first": 0,
+      "second": 0
+    },
+    "macaulay_certificate": {
+      "eliminated_failures": [],
+      "eliminated_rows_checked": 11326,
+      "original_failures": [],
+      "original_rows_checked": 12000,
+      "valid": true
+    },
+    "status": "certified-relation",
+    "strategy": {
+      "elapsed_seconds": 0.351258598966524,
+      "elimination": {
+        "consistent": true,
+        "elapsed_seconds": 0.02651569410227239,
+        "nullity": 9149,
+        "rank": 11326,
+        "row_fingerprint": "34f16cca48dcbdf301113796250b85721500ff22d022c8b23810aee8972db931",
+        "status": "underdetermined"
+      },
+      "macaulay": {
+        "columns": 20475,
+        "degree": 4,
+        "density": 0.0007135734635734636,
+        "nonzeros": 175325,
+        "order": "graded-lex",
+        "rows": 12000
+      },
+      "nonlinear": {
+        "and_gates": 1025,
+        "auxiliary_variables": 1880,
+        "backend": "minisat22",
+        "clauses": 6519,
+        "elapsed_seconds": 0.22059837589040399,
+        "status": "satisfiable",
+        "xor_gates": 855
+      },
+      "schedule": [
+        {
+          "elimination": {
+            "consistent": true,
+            "elapsed_seconds": 0.02651569410227239,
+            "nullity": 9149,
+            "rank": 11326,
+            "row_fingerprint": "34f16cca48dcbdf301113796250b85721500ff22d022c8b23810aee8972db931",
+            "status": "underdetermined"
+          },
+          "macaulay": {
+            "columns": 20475,
+            "degree": 4,
+            "density": 0.0007135734635734636,
+            "nonzeros": 175325,
+            "order": "graded-lex",
+            "rows": 12000
+          }
+        }
+      ]
+    },
+    "system": {
+      "boolean_variables": 24,
+      "coordinate_equations": 24,
+      "coordinate_nonzero_terms": 881,
+      "field_equations": 24,
+      "fingerprint": "3dc6c2c72cc6d1596397aaa11dd424228c56b2492aa9cfd3def1f4d52231ab50",
+      "k": 4,
+      "m": 3,
+      "max_coordinate_degree": 3,
+      "n": 12,
+      "t": 3
+    },
+    "target": {
+      "P": 1705,
+      "Q": 1155,
+      "u": 460,
+      "v": 371,
+      "x": 487,
+      "y": 2047
+    }
+  },
+  "attempts_before_success": 17,
+  "parameters": {
+    "curve_a": 1,
+    "curve_b": 1,
+    "field_modulus": 4105,
+    "k": 4,
+    "m": 3,
+    "n": 12,
+    "seed": 150401175,
+    "t": 3
+  },
+  "resources": {
+    "elapsed_seconds": 10.835530508076772
+  },
+  "scope": "chained-S3 relation only; no discrete logarithm recovered",
+  "status": "certified-relation"
+}
