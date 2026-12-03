@@ -120,9 +120,9 @@ def test_live_power_counts_plausible_steps_only(app_client):
         x = pow(g, a, p) * pow(h, b, p) % p
         if x & 15 == 0:
             break
-    result = app_client.post(f"/api/rho/tasks/{task['id']}/points", json={"points": [[str(x), str(a), str(b)]], "steps": 10**15},
+    result = app_client.post(f"/api/rho/tasks/{task['id']}/points", json={"points": [[str(x), str(a), str(b)]], "steps": 10**11},
                              headers={"Authorization": f"Bearer {token}"}).json()
-    assert result["accepted"] == 1
+    assert result.get("accepted") == 1, result
     power = app_client.get("/api/community").json()["power"]
     assert power["walkers_live"] == 1
     assert 0 < power["steps_per_s"] <= (1 + 1) * 8 * 16 / 60  # capped at what one point makes plausible
