@@ -1,0 +1,91 @@
+"""Endpoints used by browser contributors: the shared walk table and coordinator-side conjecture checks."""
+from conftest import HAVE_LEAN
+from dlog_rho.distributed import step_table
+
+
+def _token(client, handle="guest-1"):
+    return client.post("/api/workers/register", json={"contributor": handle, "name": "browser-x", "capabilities": {"mode": "browser"}}).json()["token"]
+
+
+def test_walk_table_matches_python(app_client):
+    task = app_client.post("/api/rho/tasks", json={"bits": 40, "seed": 3}, headers={"X-Admin-Key": "test-admin-key"}).json()
+    walk = app_client.get(f"/api/rho/tasks/{task['id']}/walk").json()
+    steps_a, steps_b, table = step_table(task)
+    assert walk["table"] == [str(v) for v in table] and walk["steps_a"] == [str(v) for v in steps_a]
+    assert app_client.get("/api/rho/tasks/999/walk").status_code == 404
+
+
+def test_evaluate_conjecture(app_client):
+    headers = {"Authorization": f"Bearer {_token(app_client)}"}
+    true = {"title": "size", "quantity": "fb_size", "factor_base": {"kind": "lowdeg", "k": 3}, "relation": "==", "rhs": {"expr": "pow2(k)"}, "n_range": [8, 8]}
+    false = {"title": "all", "quantity": "decomp2_count", "factor_base": {"kind": "lowdeg"}, "relation": "==", "rhs": {"expr": "pow2(n)"}, "n_range": [8, 9]}
+    assert app_client.post("/api/conjectures/evaluate", json={"conjecture": false}).status_code == 401
+    refuted = app_client.post("/api/conjectures/evaluate", json={"conjecture": false}, headers=headers).json()
+    assert refuted["status"] == "falsified" and refuted["points"] == 15
+    bad = app_client.post("/api/conjectures/evaluate", json={"conjecture": {"quantity": "nope"}}, headers=headers).json()
+    assert bad["status"] == "invalid" and bad["points"] == 0
+    proved = app_client.post("/api/conjectures/evaluate", json={"conjecture": true}, headers=headers).json()
+    # without a built Lean project a true claim survives the falsifier but is not proved
+    assert proved["status"] == ("proved" if HAVE_LEAN else "open"), proved
+    record = app_client.get(f"/api/conjectures/{proved['id']}").json()
+    assert record["contributor"] == "guest-1"
+
+
+def test_model_parsing():
+    from dlog_research.social import describe_model
+
+    assert describe_model("qwen3-30b-a3b")["params"] == 30 and describe_model("qwen3-30b-a3b")["active"] == 3
+    assert describe_model("qwen3.8-flash-next")["params"] is None  # version numbers are not sizes
+    assert describe_model("mixtral-8x7b")["params"] == 56
+    assert describe_model("gemma-2-2b-it")["size"]["key"] == "pocket"
+    assert describe_model("llama-3.1-405b")["size"]["key"] == "giant"
+    assert describe_model("my-model", "32B")["size"]["key"] == "mid"
+    assert describe_model("human (browser)")["human"]
+
+
+def test_community_and_rate_limit(app_client):
+    headers = {"Authorization": f"Bearer {_token(app_client, 'dave')}"}
+    spec = {"title": "all", "quantity": "decomp2_count", "factor_base": {"kind": "lowdeg"}, "relation": "==", "rhs": {"expr": "pow2(n)"}, "n_range": [8, 8]}
+    assert app_client.post("/api/conjectures/evaluate", json={"conjecture": spec}, headers=headers).status_code == 201
+    community = app_client.get("/api/community").json()
+    dave = next(p for p in community["people"] if p["handle"] == "dave")
+    earned = {b["key"] for b in dave["badges"] if b["earned"]}
+    assert {"volunteer", "pioneer"} <= earned and "refuter" not in earned  # one refutation < bronze (5)
+    assert community["mission"]["total"] == len([g for s in community["mission"]["stages"] for g in s["goalposts"]])
+    assert all(p["handle"] != "coordinator" for p in community["people"])
+    admin = {"X-Admin-Key": "test-admin-key"}
+    assert app_client.put("/api/admin/settings", json={"evaluations_per_hour": 1}, headers=admin).status_code == 200
+    assert app_client.post("/api/conjectures/evaluate", json={"conjecture": spec}, headers=headers).status_code == 429
+
+
+def test_profiles_report_hardware_and_model(app_client):
+    token = _token(app_client, "erin")
+    headers = {"Authorization": f"Bearer {token}"}
+    meta = {"id": "qwen3.8-flash-next", "params": None, "params_source": None, "tokens_per_s": 28.7,
+            "host": {"local": False, "declared": "DGX Spark", "hardware": None}}
+    hardware = {"cpu": "Test CPU", "cores": 32, "ram_gb": 92, "gpus": [{"name": "RTX 5070 Ti", "mem_gb": 16}], "kind": "gpu"}
+    assert app_client.post("/api/workers/profile", json={"hardware": hardware, "llm_meta": meta}, headers=headers).status_code == 200
+    assert app_client.post("/api/workers/profile", json={"hardware": {"x": "y" * 5000}}, headers=headers).status_code == 413
+    erin = next(p for p in app_client.get("/api/community").json()["people"] if p["handle"] == "erin")
+    assert erin["devices"][0]["kind"] == "gpu" and "RTX 5070 Ti" in erin["devices"][0]["label"]
+    assert any(b["key"] == "gpu" for b in erin["badges"])
+
+
+def test_task_paging_and_ladder(app_client, monkeypatch):
+    admin = {"X-Admin-Key": "test-admin-key"}
+    for bits in (40, 44, 48):
+        app_client.post("/api/rho/tasks", json={"bits": bits, "seed": bits}, headers=admin)
+    page = app_client.get("/api/rho/tasks/page", params={"limit": 2}).json()
+    assert page["total"] == 3 and len(page["tasks"]) == 2 and page["tasks"][0]["bits"] == 40  # open, smallest first
+    detail = app_client.get(f"/api/rho/tasks/{page['tasks'][0]['id']}").json()
+    assert detail["contributors_count"] == 0 and detail["steps_estimate"] == 0
+    tracks = app_client.app.state.service.tracks
+    monkeypatch.setenv("DLOG_AUTO_TASKS", "1")
+    monkeypatch.setenv("DLOG_TASK_LADDER", "40,44,52")
+    assert tracks.queue_next_task(48) is None  # tasks still open: nothing queued
+    with tracks.db.transaction() as connection:
+        connection.execute("UPDATE rho_tasks SET status = 'solved', solution = '1', solved_at = '2026-01-01T00:00:00+00:00'")
+    queued = tracks.queue_next_task(48)
+    assert queued["bits"] == 52 and queued["status"] == "open"
+    solved = app_client.get("/api/rho/tasks/page", params={"status": "solved", "limit": 2, "offset": 2}).json()
+    assert solved["total"] == 3 and len(solved["tasks"]) == 1

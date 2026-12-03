@@ -1,0 +1,51 @@
+{
+  "parameters": {
+    "n": 0,
+    "m": 0,
+    "t": 0,
+    "k": 0,
+    "field_polynomial": "hex-or-polynomial",
+    "factor_basis": "low-degree|mixed-basis",
+    "seed": 0
+  },
+  "system": {
+    "formulation": "chained-s3|direct-summation",
+    "boolean_variables": 0,
+    "coordinate_equations": 0,
+    "field_equations_included": true,
+    "fingerprint": "sha256"
+  },
+  "grobner": {
+    "algorithm": "F4|XL|other",
+    "variable_order": "name",
+    "step_degrees": [],
+    "macaulay_steps": [
+      {"degree": 0, "rows": 0, "columns": 0, "nonzeros": 0, "rank": 0, "seconds": 0.0, "peak_mib": 0}
+    ]
+  },
+  "relations": {
+    "attempted_systems": 0,
+    "successful_systems": 0,
+    "unique_certified": 0,
+    "duplicates": 0,
+    "rank": 0,
+    "predicted_probability": 0.0
+  },
+  "linear_algebra": {
+    "algorithm": "dense-reference|bit-packed|block-wiedemann",
+    "rows": 0,
+    "columns": 0,
+    "nonzeros": 0,
+    "seconds": 0.0,
+    "certificate": "residual-and-log-check"
+  },
+  "resources": {
+    "hardware": "name",
+    "peak_memory_mib": 0,
+    "elapsed_seconds": 0.0
+  },
+  "decision": {
+    "status": "keep|discard|inconclusive",
+    "reason": "predeclared decision rule and observed evidence"
+  }
+}

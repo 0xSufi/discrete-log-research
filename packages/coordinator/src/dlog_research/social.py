@@ -1,0 +1,334 @@
+"""Mission goalposts, contributor profiles, badges and model metadata (``GET /api/community``).
+
+Everything here is derived from verified records only (re-checked conjectures, verifier-measured
+rho experiments, server-verified distinguished points), so badges cannot be earned by claims alone.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+from typing import Any
+
+from dlog_common.models import parse_params  # noqa: F401  (re-exported)
+
+# ----------------------------------------------------------------------------- models
+
+FAMILIES = (
+    ("qwen", "Qwen"), ("llama", "Llama"), ("mixtral", "Mistral"), ("mistral", "Mistral"), ("codestral", "Mistral"),
+    ("deepseek", "DeepSeek"), ("gemma", "Gemma"), ("gemini", "Gemini"), ("phi", "Phi"), ("gpt", "GPT"),
+    ("o1", "GPT"), ("o3", "GPT"), ("o4", "GPT"), ("claude", "Claude"), ("glm", "GLM"), ("kimi", "Kimi"),
+    ("minimax", "MiniMax"), ("olmo", "OLMo"), ("granite", "Granite"), ("command", "Command"), ("yi-", "Yi"),
+    ("nemotron", "Nemotron"), ("hermes", "Hermes"), ("smollm", "SmolLM"),
+)
+
+# (upper bound in billions, key, label)
+SIZE_CLASSES = (
+    (4, "pocket", "Pocket"),
+    (16, "small", "Small"),
+    (80, "mid", "Mid-size"),
+    (300, "large", "Large"),
+    (math.inf, "giant", "Giant"),
+)
+HUMAN = "human (browser)"
+SYSTEM_HANDLES = {"coordinator"}  # owns baselines and seed experiments; not a person
+
+
+def size_class(billions: float | None) -> dict[str, str]:
+    if billions is None:
+        return {"key": "unknown", "label": "Size undisclosed"}
+    for bound, key, label in SIZE_CLASSES:
+        if billions < bound:
+            return {"key": key, "label": label}
+    return {"key": "giant", "label": "Giant"}
+
+
+def describe_model(name: str, declared_params: str | None = None, meta: dict | None = None) -> dict[str, Any]:
+    """Family, parameter count and size class of a model, e.g. 'qwen3-30b-a3b'.
+
+    ``meta`` is what a worker read from the model endpoint (probe.py); its size wins over the name."""
+    if not name or name == HUMAN:
+        return {"name": HUMAN, "family": "Human", "params": None, "active": None,
+                "size": {"key": "human", "label": "Human mind"}, "human": True}
+    lowered = name.lower()
+    family = next((label for needle, label in FAMILIES if needle in lowered), "Other")
+    meta = meta or {}
+    source = None
+    parsed = {"total": None, "active": None}
+    if meta.get("params"):
+        parsed, source = {"total": float(meta["params"]), "active": meta.get("active")}, meta.get("params_source") or "endpoint"
+    if parsed["total"] is None and declared_params:
+        parsed, source = parse_params(declared_params), "declared"
+    if parsed["total"] is None:
+        parsed = parse_params(name)
+        source = "name" if parsed["total"] else None
+    if family == "Other" and meta.get("family"):
+        family = str(meta["family"]).title()
+    host = meta.get("host") or {}
+    host_hw = host.get("hardware") or {}
+    runs_on = host.get("declared") or (hardware_label(host_hw) if host_hw else None)
+    return {"name": name, "family": family, "params": parsed["total"], "active": parsed["active"],
+            "params_source": source, "size": size_class(parsed["total"]), "human": False,
+            "display_name": meta.get("name"), "context_length": meta.get("context_length"),
+            "quantization": meta.get("quantization"), "tokens_per_s": meta.get("tokens_per_s"),
+            "runs_on": runs_on, "runs_on_source": "declared" if host.get("declared") else ("detected" if host_hw else None)}
+
+
+HARDWARE_KINDS = {"gpu-cluster": "GPU cluster", "gpu": "GPU machine", "workstation": "Workstation", "computer": "Computer",
+                  "phone": "Phone", "tablet": "Tablet", "laptop-or-desktop": "Browser on a computer"}
+
+
+def hardware_label(hw: dict[str, Any]) -> str:
+    gpus = hw.get("gpus") or []
+    parts = [g["name"] + (f" {g['mem_gb']} GB" if g.get("mem_gb") else "") for g in gpus[:2]]
+    if hw.get("cpu"):
+        parts.append(str(hw["cpu"]))
+    if hw.get("ram_gb"):
+        parts.append(f"{hw['ram_gb']} GB RAM")
+    return " · ".join(parts) or HARDWARE_KINDS.get(hw.get("kind"), "unknown")
+
+
+def device_entry(worker: str, caps: dict[str, Any]) -> dict[str, Any] | None:
+    """Hardware card for one worker: installed workers read the machine, browsers report a few coarse facts."""
+    if caps.get("hardware"):
+        hw = caps["hardware"]
+        return {"worker": worker, "source": "worker", "kind": hw.get("kind", "computer"),
+                "kind_label": HARDWARE_KINDS.get(hw.get("kind"), "Computer"), "label": hardware_label(hw),
+                "cores": hw.get("cores"), "ram_gb": hw.get("ram_gb"), "gpus": [g.get("name") for g in hw.get("gpus") or []]}
+    if caps.get("device"):
+        d = caps["device"]
+        kind = d.get("kind") or "laptop-or-desktop"
+        parts = [p for p in (d.get("gpu"), f"{d['cores']} threads" if d.get("cores") else None,
+                             f"≥{d['memory_gb']} GB" if d.get("memory_gb") else None, d.get("platform")) if p]
+        return {"worker": worker, "source": "browser", "kind": kind, "kind_label": HARDWARE_KINDS.get(kind, "Browser"),
+                "label": " · ".join(parts) or "browser", "cores": d.get("cores"), "ram_gb": d.get("memory_gb"),
+                "gpus": [d["gpu"]] if d.get("gpu") else [], "steps_per_s": d.get("steps_per_s")}
+    return None
+
+
+# ----------------------------------------------------------------------------- badges
+
+# key, label, icon, description, metric, tier thresholds (bronze, silver, gold)
+TIERED = (
+    ("prover", "Prover", "∎", "Conjectures proved in Lean and re-checked", "proved", (1, 5, 20)),
+    ("refuter", "Myth buster", "✗", "Conjectures refuted with a re-checked counterexample", "falsified", (5, 25, 100)),
+    ("reviewer", "Peer reviewer", "⚖", "Independent verification runs of other people's algorithms", "reviews", (5, 25, 100)),
+    ("walker", "Walker", "⟳", "Verified distinguished points contributed to pooled rho tasks", "dp_points", (1_000, 50_000, 500_000)),
+    ("collider", "Collider", "✦", "Pooled rho tasks solved by your distinguished point", "dp_collisions", (1, 3, 10)),
+    ("inventor", "Inventor", "⚙", "Algorithm improvements accepted after independent verification", "improvements", (1, 3, 10)),
+)
+TIER_NAMES = ("bronze", "silver", "gold")
+
+
+def _tier_badges(stats: dict[str, int]) -> list[dict[str, Any]]:
+    out = []
+    for key, label, icon, description, metric, thresholds in TIERED:
+        value = int(stats.get(metric, 0))
+        tier = sum(value >= t for t in thresholds)
+        nxt = thresholds[tier] if tier < len(thresholds) else None
+        out.append({"key": key, "label": label, "icon": icon, "description": description, "value": value,
+                    "tier": TIER_NAMES[tier - 1] if tier else None, "earned": tier > 0, "next": nxt,
+                    "progress": 1.0 if nxt is None else value / nxt})
+    return out
+
+
+def _special(key: str, label: str, icon: str, description: str) -> dict[str, Any]:
+    return {"key": key, "label": label, "icon": icon, "description": description, "tier": "special", "earned": True}
+
+
+# ----------------------------------------------------------------------------- mission
+
+def _goalpost(stage: str, title: str, value: float, target: float, unit: str, hint: str,
+              fmt: str = "int") -> dict[str, Any]:
+    return {"stage": stage, "title": title, "value": value, "target": target, "unit": unit, "hint": hint,
+            "fmt": fmt, "done": value >= target, "progress": max(0.0, min(1.0, value / target if target else 1.0))}
+
+
+def mission(dash: dict[str, Any], lean: dict[str, Any], people: list[dict], tasks: int,
+            rho_cumulative: float) -> dict[str, Any]:
+    counts = (dash.get("conjectures") or {}).get("counts", {})
+    proved, falsified = counts.get("proved", 0), counts.get("falsified", 0)
+    theorems = len(lean.get("theorems") or []) if lean.get("build_ok") else 0
+    families = {m["family"] for p in people for m in p["models"] if not m["human"]}
+    browsers = sum(1 for p in people if p["browser"])
+    human_proved = sum(p["human_proved"] for p in people)
+    solved_bits = tasks
+    solver_accepted = (dash.get("stats") or {}).get("accepted", 0)
+    goalposts = [
+        _goalpost("Foundations", "Core of the method verified in Lean", theorems, 10, "theorems",
+                  "S₃ correctness, Weil descent and index-calculus soundness, machine-checked"),
+        _goalpost("Foundations", "First conjecture proved", proved, 1, "proved",
+                  "An LLM or a person states a claim and Lean proves it"),
+        _goalpost("Community", "Five contributors", len(people), 5, "people", "Anyone can join from the Contribute tab"),
+        _goalpost("Community", "Three model families", len(families), 3, "families",
+                  "Different models make different guesses: Qwen, Llama, DeepSeek, …"),
+        _goalpost("Community", "Ten browser volunteers", browsers, 10, "volunteers",
+                  "People lending a browser tab, no install needed"),
+        _goalpost("Discovery", "100 conjectures settled", proved + falsified, 100, "settled",
+                  "Each one proved or refuted, never just believed"),
+        _goalpost("Discovery", "25 conjectures proved", proved, 25, "proved", "True statements with Lean proofs"),
+        _goalpost("Discovery", "A human idea proved", human_proved, 1, "proved",
+                  "A conjecture posed by hand in the browser, proved in Lean"),
+        _goalpost("Records", "Pooled solve, 64-bit group", solved_bits, 64, "bits",
+                  "About 2³² steps: minutes for a few machines"),
+        _goalpost("Records", "Pooled solve, 80-bit group", solved_bits, 80, "bits",
+                  "About 2⁴⁰ steps: a few hours for 50 browser tabs"),
+        _goalpost("Records", "Pooled solve, 96-bit group", solved_bits, 96, "bits",
+                  "About 2⁴⁸ steps: needs hundreds of volunteers for days"),
+        _goalpost("Better algorithms", "Rho 25% cheaper than the baseline", rho_cumulative, 1.25, "× fewer ops",
+                  "Verified on hidden groups: champion vs. the original baseline", fmt="ratio"),
+        _goalpost("Better algorithms", "Rho 50% cheaper than the baseline", rho_cumulative, 1.5, "× fewer ops",
+                  "Generic rho has a √q lower bound, so gains come from constants", fmt="ratio"),
+        _goalpost("Better algorithms", "A faster solver accepted", solver_accepted, 1, "accepted",
+                  "Wall-clock improvement to the safe-prime solver, independently re-run"),
+    ]
+    done = sum(g["done"] for g in goalposts)
+    stages: list[dict[str, Any]] = []
+    for g in goalposts:
+        if not stages or stages[-1]["name"] != g["stage"]:
+            stages.append({"name": g["stage"], "goalposts": []})
+        stages[-1]["goalposts"].append(g)
+    for stage in stages:
+        stage["done"] = all(g["done"] for g in stage["goalposts"])
+    next_up = next((g for g in goalposts if not g["done"]), None)
+    return {
+        "goal": "Find out how far summation-polynomial index calculus and Pollard rho can be pushed, "
+                "with every claim proved, refuted or independently re-measured.",
+        "done": done, "total": len(goalposts), "progress": done / len(goalposts),
+        "stages": stages, "next": next_up,
+    }
+
+
+# ----------------------------------------------------------------------------- assembly
+
+def community(db: Any, dash: dict[str, Any], tracks: Any, lean: dict[str, Any]) -> dict[str, Any]:
+    extra = tracks.extra_points()
+    usage: dict[str, dict[str, dict[str, int]]] = {}
+    declared: dict[str, str] = {}
+    metas: dict[str, dict] = {}
+    devices: dict[str, list[dict]] = {}
+    browsers: set[str] = set()
+    joined: dict[str, str] = {}
+    human_proved: dict[str, int] = {}
+    small_proved: dict[str, int] = {}
+
+    def use(handle: str, model: str, field: str, n: int = 1) -> None:
+        if not model:
+            return
+        slot = usage.setdefault(handle, {}).setdefault(model, {"conjectures": 0, "proved": 0, "falsified": 0,
+                                                                "rho": 0, "rho_accepted": 0})
+        slot[field] += n
+
+    with db.read() as connection:
+        for row in connection.execute("SELECT handle, created_at FROM contributors ORDER BY created_at, id"):
+            joined[row["handle"]] = row["created_at"]
+        for row in connection.execute(
+                """SELECT c.handle, w.name, w.capabilities_json FROM workers w JOIN contributors c ON c.id = w.contributor_id"""):
+            caps = json.loads(row["capabilities_json"] or "{}")
+            device = device_entry(row["name"], caps)
+            if device:
+                devices.setdefault(row["handle"], []).append(device)
+            if caps.get("llm") and caps.get("llm_meta"):
+                metas[caps["llm"]] = caps["llm_meta"]
+            if caps.get("mode") == "browser":
+                browsers.add(row["handle"])
+            if caps.get("llm"):
+                use(row["handle"], caps["llm"], "conjectures", 0)
+                if caps.get("llm_params"):
+                    declared[caps["llm"]] = str(caps["llm_params"])
+        for row in connection.execute(
+                """SELECT c.handle, k.model, k.status, COUNT(*) AS n FROM conjectures k
+                JOIN contributors c ON c.id = k.author_id GROUP BY c.handle, k.model, k.status"""):
+            use(row["handle"], row["model"], "conjectures", row["n"])
+            if row["status"] in ("proved", "falsified"):
+                use(row["handle"], row["model"], row["status"], row["n"])
+        for row in connection.execute(
+                """SELECT c.handle, e.model, e.status, COUNT(*) AS n FROM rho_experiments e
+                JOIN contributors c ON c.id = e.author_id WHERE e.model != '' GROUP BY c.handle, e.model, e.status"""):
+            use(row["handle"], row["model"], "rho", row["n"])
+            if row["status"] == "accepted":
+                use(row["handle"], row["model"], "rho_accepted", row["n"])
+
+    for handle, models in usage.items():
+        for name, slot in models.items():
+            if slot["proved"]:
+                info = describe_model(name, declared.get(name), metas.get(name))
+                if info["human"]:
+                    human_proved[handle] = human_proved.get(handle, 0) + slot["proved"]
+                elif info["params"] is not None and info["params"] < 16:
+                    small_proved[handle] = small_proved.get(handle, 0) + slot["proved"]
+
+    rho = dash.get("rho") or {}
+    experiments = {e["id"]: e for e in rho.get("experiments", [])}
+    champion = experiments.get(rho.get("champion_id"))
+    cumulative, node = 1.0, champion
+    while node and node.get("parent_id") and node.get("status") == "accepted" and node.get("ops_ratio"):
+        cumulative *= node["ops_ratio"]
+        node = experiments.get(node["parent_id"])
+    champion_author = champion["contributor"] if champion and champion.get("parent_id") else None
+    first_three = [h for h in joined if h not in SYSTEM_HANDLES][:3]
+
+    people = []
+    for base in dash.get("contributors", []):
+        handle = base["handle"]
+        if handle in SYSTEM_HANDLES:
+            continue
+        t = base.get("tracks") or extra.get(handle, {})
+        stats = {
+            "points": base.get("points", 0), "proved": t.get("proved", 0), "falsified": t.get("falsified", 0),
+            "reviews": t.get("rho_verifications", 0) + base.get("verifications", 0),
+            "dp_points": t.get("dp_points", 0), "dp_collisions": t.get("dp_collisions", 0),
+            "improvements": t.get("rho_accepted", 0) + base.get("accepted", 0),
+        }
+        models = [dict(describe_model(name, declared.get(name), metas.get(name)), **slot)
+                  for name, slot in sorted((usage.get(handle) or {}).items(),
+                                           key=lambda kv: -(kv[1]["conjectures"] + kv[1]["rho"]))]
+        badges = [b for b in _tier_badges(stats)]
+        specials = []
+        if handle == champion_author:
+            specials.append(_special("champion", "Rho champion", "♛", "Author of the current best rho algorithm"))
+        if handle in first_three:
+            specials.append(_special("pioneer", "Pioneer", "⚑", "One of the first three contributors"))
+        if handle in browsers:
+            specials.append(_special("volunteer", "Browser volunteer", "◎", "Contributed straight from a browser tab"))
+        if human_proved.get(handle):
+            specials.append(_special("human", "Human insight", "✎", "Posed a conjecture by hand that Lean proved"))
+        if small_proved.get(handle):
+            specials.append(_special("david", "Small but mighty", "★", "Proved a conjecture with a model under 16B parameters"))
+        kinds = {d["kind"] for d in devices.get(handle, [])}
+        if kinds & {"gpu", "gpu-cluster"}:
+            specials.append(_special("gpu", "GPU powered", "▣", "Runs a worker on a machine with a dedicated GPU"))
+        if kinds & {"phone", "tablet"}:
+            specials.append(_special("pocket", "Pocket researcher", "▯", "Contributed from a phone or tablet"))
+        families = {m["family"] for m in models if not m["human"]}
+        if len(families) >= 3:
+            specials.append(_special("polyglot", "Polyglot", "◈", "Used three or more model families"))
+        biggest = max((m for m in models if m["params"]), key=lambda m: m["params"], default=None)
+        people.append({
+            "handle": handle, "rank": base.get("rank"), "joined": joined.get(handle), "stats": stats,
+            "breakdown": t, "models": models, "browser": handle in browsers, "devices": devices.get(handle, []),
+            "human_proved": human_proved.get(handle, 0),
+            "badges": specials + badges, "earned": len(specials) + sum(b["earned"] for b in badges),
+            "headline_model": models[0] if models else None, "largest_model": biggest,
+        })
+
+    # model leaderboard: which models do verified research best
+    board: dict[str, dict[str, Any]] = {}
+    for person in people:
+        for m in person["models"]:
+            entry = board.setdefault(m["name"], {k: m.get(k) for k in ("name", "family", "params", "active", "size", "human",
+                                                                       "params_source", "display_name", "context_length",
+                                                                       "quantization", "tokens_per_s", "runs_on", "runs_on_source")}
+                                     | {"contributors": [], "conjectures": 0, "proved": 0, "falsified": 0, "rho": 0,
+                                        "rho_accepted": 0})
+            entry["contributors"].append(person["handle"])
+            for k in ("conjectures", "proved", "falsified", "rho", "rho_accepted"):
+                entry[k] += m[k]
+    for entry in board.values():
+        entry["settle_rate"] = (entry["proved"] + entry["falsified"]) / entry["conjectures"] if entry["conjectures"] else None
+        entry["score"] = entry["proved"] * 30 + entry["falsified"] * 15 + entry["rho_accepted"] * 100
+    models = sorted(board.values(), key=lambda e: -e["score"])
+    return {"mission": mission(dash, lean, people, tracks.max_solved_bits(), cumulative), "people": people,
+            "models": models, "rho_cumulative": cumulative,
+            "badge_catalog": [{"key": k, "label": l, "icon": i, "description": d, "thresholds": th}
+                              for k, l, i, d, _m, th in TIERED]}
