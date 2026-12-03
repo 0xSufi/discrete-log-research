@@ -1,0 +1,13 @@
+# systemd user unit for a remotely managed Cloudflare Tunnel whose public hostname points at
+# http://127.0.0.1:8000. Put the connector token in deploy/tunnel.env as TUNNEL_TOKEN=... (ignored by git).
+[Unit]
+Description=Cloudflare Tunnel for the coordinator
+After=network-online.target dlog-coordinator.service
+
+[Service]
+EnvironmentFile=%h/discrete-log-research/deploy/tunnel.env
+ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

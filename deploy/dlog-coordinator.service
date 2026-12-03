@@ -1,0 +1,15 @@
+# systemd user unit: ~/.config/systemd/user/dlog-coordinator.service
+#   systemctl --user enable --now dlog-coordinator
+#   loginctl enable-linger "$USER"   # keep running after logout and across reboots
+[Unit]
+Description=Discrete-log research coordinator
+After=network-online.target
+
+[Service]
+EnvironmentFile=%h/discrete-log-research/deploy/coordinator.env
+ExecStart=%h/discrete-log-research/.venv/bin/dlog-server --host 127.0.0.1 --port 8000
+Restart=on-failure
+Nice=5
+
+[Install]
+WantedBy=default.target
