@@ -62,7 +62,8 @@ class DistinguishedPoints(BaseModel):
 class RhoTaskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    bits: int = Field(ge=32, le=96)
+    kind: Literal["safe-prime", "secp256k1"] = "safe-prime"
+    bits: int | None = Field(default=None, ge=32, le=96)
     r: int = Field(default=32, ge=4, le=1024)
     theta_bits: int | None = Field(default=None, ge=2, le=28)
     seed: int | None = None

@@ -321,7 +321,8 @@ def create_app(database_path: str | None = None, service: ResearchService | None
     def rho_create_task(request: RhoTaskRequest, http: Request) -> dict[str, Any]:
         ip = require_admin(http)
         try:
-            task = research.tracks.create_task(request.bits, request.r, request.theta_bits, request.seed)
+            task = research.tracks.create_task(request.bits, request.r, request.theta_bits, request.seed,
+                                               kind=request.kind)
         except ValueError as error:
             raise ServiceError(422, str(error)) from error
         admin.log(ip, "create task", id=task["id"], bits=task["bits"])

@@ -7,10 +7,13 @@ worker's verdict for anything that earns points:
 * a *proved* conjecture is re-rendered from its parsed spec and re-checked with Lake here;
 * rho-v1 acceptance is recomputed from the verifier's per-case operation counts;
 * distinguished points are checked (g^a h^b = x, x distinguished) before they are stored, and a
-  collision's logarithm is checked with pow(g, x, p) == h.
+  collision's logarithm is checked with pow(g, x, p) == h; secp256k1 tasks verify a
+  deterministic sample of points plus both sides of every collision, and a collision's
+  logarithm is checked with encode(x*G) == h.
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import os
 import random
@@ -92,6 +95,7 @@ CREATE TABLE IF NOT EXISTS rho_jobs (
 
 CREATE TABLE IF NOT EXISTS rho_tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL DEFAULT 'safe-prime' CHECK (kind IN ('safe-prime', 'secp256k1')),
     bits INTEGER NOT NULL,
     p TEXT NOT NULL, q TEXT NOT NULL, g TEXT NOT NULL, h TEXT NOT NULL,
     r INTEGER NOT NULL,
@@ -167,6 +171,9 @@ class TrackService:
         self.lean_check = lean_check
         with self.db.read() as connection:
             connection.executescript(TRACK_SCHEMA)
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(rho_tasks)")}
+            if "kind" not in columns:  # databases created before the secp256k1 track
+                connection.execute("ALTER TABLE rho_tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'safe-prime'")
         with self.db.transaction() as connection:
             self._seed(connection)
 
@@ -473,30 +480,43 @@ class TrackService:
         return {"experiment_id": experiment["id"], "status": status, "ops_ratio": ratio, "ci95": [low, high]}
 
     # --------------------------------------------------------- DP tasks
-    def create_task(self, bits: int, r: int = 32, theta_bits: int | None = None, seed: int | None = None) -> dict:
+    def create_task(self, bits: int | None, r: int = 32, theta_bits: int | None = None,
+                    seed: int | None = None, kind: str = "safe-prime") -> dict:
         from dlog_rho.groups import make_case
 
-        if not 32 <= bits <= 96:
-            raise ValueError("distributed tasks use 32..96-bit groups")
         rng = random.Random(seed if seed is not None else secrets.randbits(64))
-        case = make_case(f"task-{bits}", bits, rng)
-        # about 2^20 distinguished points per task, whatever its size: GPU walkers cover 2^34 steps a
-        # second, so a finer threshold would flood the coordinator with points to verify and store
-        theta = theta_bits if theta_bits is not None else min(28, max(4, bits // 4 - 2, bits // 2 - 20))
+        if kind == "secp256k1":
+            from dlog_rho.secp256k1 import N, make_case as make_ec_case
+
+            bits = 256
+            case = make_ec_case("task-secp256k1", rng)
+            # a Python walker does ~6k curve steps/s, so a fine threshold keeps pooled
+            # statistics flowing: one distinguished point per ~2^16 steps (~11 s per walker)
+            theta = theta_bits if theta_bits is not None else 16
+            stored = ("0", str(N), str(case["g"]), str(case["h"]))
+        elif kind == "safe-prime":
+            if bits is None or not 32 <= bits <= 96:
+                raise ValueError("distributed tasks use 32..96-bit groups")
+            case = make_case(f"task-{bits}", bits, rng)
+            # about 2^20 distinguished points per task, whatever its size: GPU walkers cover 2^34 steps a
+            # second, so a finer threshold would flood the coordinator with points to verify and store
+            theta = theta_bits if theta_bits is not None else min(28, max(4, bits // 4 - 2, bits // 2 - 20))
+            stored = (str(case["p"]), str(case["q"]), str(case["g"]), str(case["h"]))
+        else:
+            raise ValueError(f"unknown task kind {kind!r}")
         with self.db.transaction() as connection:
             task_id = connection.execute(
-                """INSERT INTO rho_tasks(bits, p, q, g, h, r, theta_bits, walk_seed, status, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)""",
-                (bits, str(case["p"]), str(case["q"]), str(case["g"]), str(case["h"]), r, theta,
-                 str(rng.getrandbits(63)), self.now())).lastrowid
+                """INSERT INTO rho_tasks(kind, bits, p, q, g, h, r, theta_bits, walk_seed, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)""",
+                (kind, bits, *stored, r, theta, str(rng.getrandbits(63)), self.now())).lastrowid
             task = connection.execute("SELECT * FROM rho_tasks WHERE id = ?", (task_id,)).fetchone()
         return self._task_public(task)
 
     def _task_public(self, row: Any) -> dict[str, Any]:
         item = dict(row)
-        return {key: item[key] for key in ("id", "bits", "p", "q", "g", "h", "r", "theta_bits", "walk_seed", "status",
-                                           "solution", "points_count", "steps_total", "collisions", "created_at",
-                                           "solved_at")}
+        return {key: item[key] for key in ("id", "kind", "bits", "p", "q", "g", "h", "r", "theta_bits", "walk_seed",
+                                           "status", "solution", "points_count", "steps_total", "collisions",
+                                           "created_at", "solved_at")}
 
     STEP_WINDOW = 60.0
 
@@ -532,8 +552,40 @@ class TrackService:
                 raise LookupError("task not found")
             if task["status"] != "open":
                 return {"accepted": 0, "rejected": 0, "solved": True, "solution": task["solution"], "collision": False}
-            p, q, g, h = (int(task[key]) for key in ("p", "q", "g", "h"))
+            q = int(task["q"])
             mask = (1 << task["theta_bits"]) - 1
+            if task["kind"] == "secp256k1":
+                from dlog_rho import secp256k1 as ec
+
+                h_enc = int(task["h"])
+
+                def cheap_ok(x: int) -> bool:
+                    if not 0 < x < 2 * ec.P or x & mask:
+                        return False
+                    try:
+                        ec.decode(x)
+                    except ValueError:
+                        return False
+                    return True
+
+                def full_ok(x: int, a: int, b: int) -> bool:
+                    return ec.verify_point(x, a, b, h_enc)
+
+                def sampled(x: int) -> bool:
+                    # full curve verification costs ~10^5x a safe-prime one, so only a
+                    # deterministic ~1/32 sample is checked up front; collisions always are
+                    return int.from_bytes(hashlib.sha256(str(x).encode()).digest()[:2], "big") % 32 == 0
+            else:
+                p, g, h = int(task["p"]), int(task["g"]), int(task["h"])
+
+                def cheap_ok(x: int) -> bool:
+                    return 0 < x < p and not x & mask
+
+                def full_ok(x: int, a: int, b: int) -> bool:
+                    return pow(g, a, p) * pow(h, b, p) % p == x
+
+                def sampled(x: int) -> bool:
+                    return True
             accepted = rejected = duplicates = 0
             solution = None
             for entry in points:
@@ -544,7 +596,7 @@ class TrackService:
                     continue
                 a %= q
                 b %= q
-                if not 0 < x < p or x & mask or pow(g, a, p) * pow(h, b, p) % p != x:
+                if not cheap_ok(x) or (sampled(x) and not full_ok(x, a, b)):
                     rejected += 1
                     continue
                 previous = connection.execute("SELECT a, b, worker_id FROM rho_points WHERE task_id = ? AND x = ?",
@@ -559,9 +611,26 @@ class TrackService:
                 if (b - b2) % q == 0:
                     duplicates += 1  # same walk reached again (or useless collision)
                     continue
-                candidate = (a2 - a) * pow(b - b2, -1, q) % q
+                # a collision decides the task, so both sides are fully verified first;
+                # an invalid stored point is replaced by the genuine one
+                if not full_ok(x, a, b):
+                    rejected += 1
+                    continue
+                if not full_ok(x, a2, b2):
+                    connection.execute("UPDATE rho_points SET a = ?, b = ?, worker_id = ?, created_at = ? "
+                                       "WHERE task_id = ? AND x = ?",
+                                       (str(a), str(b), worker["id"], self.now(), task_id, str(x)))
+                    accepted += 1
+                    continue
                 connection.execute("UPDATE rho_tasks SET collisions = collisions + 1 WHERE id = ?", (task_id,))
-                if pow(g, candidate, p) == h:
+                candidate = (a2 - a) * pow(b - b2, -1, q) % q
+                if task["kind"] == "secp256k1":
+                    from dlog_rho import secp256k1 as ec
+
+                    if ec.encode(ec.mul_scalar(candidate)) == h_enc:
+                        solution = candidate
+                        break
+                elif pow(int(task["g"]), candidate, int(task["p"])) == int(task["h"]):
                     solution = candidate
                     break
             connection.execute("""INSERT INTO rho_contributions(task_id, worker_id, points, steps) VALUES (?, ?, ?, ?)
@@ -623,7 +692,7 @@ class TrackService:
     def walk_table(self, task_id: int) -> dict[str, Any]:
         """The shared r-adding step table of a task, so clients that cannot reproduce Python's
         random generator (browsers) walk the same iteration function as everyone else."""
-        from dlog_rho.distributed import step_table
+        from dlog_rho.distributed import ec_step_table, step_table
 
         cached = self._walk_cache.get(task_id)
         if cached is not None:
@@ -633,8 +702,8 @@ class TrackService:
         if row is None:
             raise LookupError("task not found")
         task = dict(row)
-        steps_a, steps_b, table = step_table(task)
-        out = {"task_id": task_id, "r": task["r"], "theta_bits": task["theta_bits"],
+        steps_a, steps_b, table = ec_step_table(task) if task["kind"] == "secp256k1" else step_table(task)
+        out = {"task_id": task_id, "kind": task["kind"], "r": task["r"], "theta_bits": task["theta_bits"],
                "steps_a": [str(v) for v in steps_a], "steps_b": [str(v) for v in steps_b],
                "table": [str(v) for v in table]}
         self._walk_cache[task_id] = out
