@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dlog-algebra"
+description = "Summation-polynomial index calculus over binary fields: Weil descent, Macaulay/XL, SAT"
+readme = "README.md"
+version = "0.1.0"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.optional-dependencies]
+sat = ["python-sat==1.9.dev25"]
+
+[project.scripts]
+dlog-algebra = "dlog_algebra.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
