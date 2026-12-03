@@ -114,6 +114,8 @@ async function setup(task, walk) {
   if (!navigator.gpu) throw new Error("webgpu-unavailable");
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
   if (!adapter) throw new Error("webgpu-unavailable");
+  const info = adapter.info || {};
+  if (info.isFallbackAdapter || /swiftshader|llvmpipe|software/i.test(`${info.vendor} ${info.description}`)) throw new Error("only a software GPU is available");
   const device = await adapter.requestDevice();
   const p = BigInt(task.p), q = BigInt(task.q), g = BigInt(task.g), h = BigInt(task.h);
   if (p >= 1n << 96n || p % 2n === 0n) throw new Error("task modulus not supported on the GPU");

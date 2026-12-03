@@ -20,7 +20,36 @@
     return node;
   }
   const num = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
-  const int = (v) => (num(v) === null ? "—" : Math.round(Number(v)).toLocaleString());
+  // Numbers: exact with separators below 100,000; compact with 3 significant digits above
+  // (1.23M, 25.2B, 4.1T); scientific beyond (1.41 × 10¹⁵).
+  const EXACT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+  const COMPACT = new Intl.NumberFormat(undefined, { notation: "compact", maximumSignificantDigits: 3 });
+  const SUPER = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+  function int(v) {
+    const n = num(v);
+    if (n === null) return "—";
+    const a = Math.abs(n);
+    if (a < 100000) return EXACT.format(Math.round(n));
+    if (a < 1e15) return COMPACT.format(n);
+    const e = Math.floor(Math.log10(a));
+    return `${(n / 10 ** e).toFixed(2)} × 10${[...String(e)].map((d) => SUPER[d]).join("")}`;
+  }
+  const exact = (v) => (num(v) === null ? "" : EXACT.format(Math.round(Number(v))));
+  const rate = (v, unit) => (num(v) === null ? "—" : `${int(v)} ${unit}/s`);
+  function pctText(p) {
+    const n = num(p);
+    if (n === null) return "—";
+    if (n === 0) return "0%";
+    if (n < 0.1) return "<0.1%";
+    return n < 10 ? `${n.toFixed(1)}%` : `${Math.round(n)}%`;
+  }
+  const tps = (v) => (num(v) === null ? "—" : num(v) < 100 ? Number(v).toFixed(1) : EXACT.format(Math.round(v)));
+  function tokens(v) { // context lengths: 131072 -> 128K, 1048576 -> 1M
+    const n = num(v);
+    if (n === null) return "—";
+    if (n >= 1024 && n % 1024 === 0) return n >= 1048576 ? `${+(n / 1048576).toFixed(1)}M` : `${+(n / 1024).toFixed(1)}K`;
+    return int(n);
+  }
   const fixed = (v, d = 3) => (num(v) === null ? "—" : Number(v).toFixed(d));
   function ago(value) {
     const t = Date.parse(value);
@@ -246,8 +275,8 @@
     if (!m) return null;
     const size = m.params ? `${m.params >= 1 ? fixed(m.params, m.params % 1 ? 1 : 0) : fixed(m.params * 1000, 0) + "M"}${m.params >= 1 ? "B" : ""}${m.active ? ` (${fixed(m.active, 0)}B active)` : ""}` : "";
     const source = { endpoint: "reported by the endpoint", name: "read from the model name", declared: "declared by the contributor" }[m.params_source] || "not reported by the endpoint";
-    const extra = [m.tokens_per_s ? `${fixed(m.tokens_per_s, 0)} tok/s` : null, m.runs_on ? `on ${m.runs_on}` : null].filter(Boolean).join(" · ");
-    return h("span", { class: `model-chip s-${m.size.key}`, title: `${m.display_name || m.name}: ${m.size.label}${size ? `, ${size} parameters` : ""} (size ${source})${m.context_length ? `, ${int(m.context_length)}-token context` : ""}${m.quantization ? `, ${m.quantization}` : ""}${extra ? `; ${extra}` : ""}` },
+    const extra = [m.tokens_per_s ? `${tps(m.tokens_per_s)} tok/s` : null, m.runs_on ? `on ${m.runs_on}` : null].filter(Boolean).join(" · ");
+    return h("span", { class: `model-chip s-${m.size.key}`, title: `${m.display_name || m.name}: ${m.size.label}${size ? `, ${size} parameters` : ""} (size ${source})${m.context_length ? `, ${tokens(m.context_length)}-token context` : ""}${m.quantization ? `, ${m.quantization}` : ""}${extra ? `; ${extra}` : ""}` },
       h("b", {}, m.family), " ", m.human ? "" : m.name, h("span", { class: "size" }, m.human ? "Human mind" : `${m.size.label}${size ? ` · ${size}` : ""}${m.params_source === "declared" ? " (declared)" : ""}`),
       extra ? h("span", { class: "chip-extra" }, extra) : null);
   }
@@ -276,8 +305,8 @@
     return h("a", { class: `task ${t.status}`, href: `#/rho/t${t.id}` },
       h("div", {}, h("b", {}, `${t.bits}-bit group`), h("span", { class: "muted" }, ` · task #${t.id}`)),
       badge(t.status),
-      h("div", { class: "bar", title: `${pct.toFixed(0)}% of the expected √(πq/2) steps, estimated from verified points` }, h("span", { style: `width:${Math.min(100, pct).toFixed(1)}%` })),
-      h("div", { class: "meta" }, `${pct.toFixed(0)}% of expected work · ${int(t.points_count)} verified points (≈${int(t.steps_estimate)} of ~${int(expected)} steps) · ${int(t.contributors_count || 0)} contributors: ${contributorsLine(t)}`,
+      h("div", { class: "bar", title: `${pctText(pct)} of the expected √(πq/2) steps, estimated from verified points` }, h("span", { style: `width:${Math.min(100, pct).toFixed(1)}%` })),
+      h("div", { class: "meta" }, `${pctText(pct)} of expected work · ${int(t.points_count)} verified points (≈${int(t.steps_estimate)} of ~${int(expected)} steps) · ${int(t.contributors_count || 0)} contributors: ${contributorsLine(t)}`,
         t.solution ? ` · x = ${t.solution}` : ""));
   }
   const PAGE = 10;
@@ -290,7 +319,7 @@
     if (!page.tasks.length) empty(tbody, 7, "No puzzle solved yet.");
     else tbody.replaceChildren(...page.tasks.map((t) => h("tr", { class: "clickable", onclick: () => { location.hash = `#/rho/t${t.id}`; } },
       h("td", { class: "id" }, `#${t.id}`), h("td", { class: "num" }, `${t.bits}-bit`), h("td", {}, time(t.solved_at)), h("td", {}, t.contributors.find((c) => c.worker === t.solved_by)?.contributor || t.solved_by || "—"),
-      h("td", { class: "num" }, int(t.contributors_count)), h("td", { class: "num" }, int(t.points_count)), h("td", { class: "num" }, `${taskPct(t).pct.toFixed(0)}%`))));
+      h("td", { class: "num" }, int(t.contributors_count)), h("td", { class: "num" }, int(t.points_count)), h("td", { class: "num" }, pctText(taskPct(t).pct)))));
     pager($("task-pager"), page.total, offset, PAGE, (next) => { state.taskOffset = next; renderTaskHistory(); });
   }
   function pager(node, total, offset, size, go) {
@@ -311,7 +340,7 @@
       h("div", { class: "pager", id: "drawer-pager" }));
     openDrawer(`Task #${t.id} · ${t.status}`, `${t.bits}-bit shared puzzle`, [
       t.status === "solved" ? h("div", { class: "callout ok" }, `Solved: x = ${t.solution}, checked by the coordinator (g^x = h mod p). Final point from ${t.solved_by}.`)
-        : h("div", { class: "callout info" }, `Open. ${pct.toFixed(0)}% of the expected work is done (estimated from verified points). Solving is random, so it can finish well before or after 100%.`),
+        : h("div", { class: "callout info" }, `Open. ${pctText(pct)} of the expected work is done (estimated from verified points). Solving is random, so it can finish well before or after 100%.`),
       section("Progress", h("div", { class: "bar" }, h("span", { style: `width:${Math.min(100, pct).toFixed(1)}%` })),
         facts([["Verified points", int(t.points_count)], ["Estimated steps", `≈${int(t.steps_estimate)}`], ["Expected steps", `~${int(expected)}`], ["Reported steps", int(t.steps_total)],
           ["Contributors", int(t.contributors_count)], ["Distinguished", `1 in 2^${t.theta_bits}`]])),
@@ -484,7 +513,7 @@
     else tbody.replaceChildren(...c.models.map((m) => h("tr", {},
       h("td", {}, h("div", { class: "title" }, m.human ? "Human (browser form)" : m.name), h("div", { class: "sub" }, m.family)),
       h("td", {}, h("span", { class: `size-pill s-${m.size.key}` }, m.size.label), m.params ? h("div", { class: "sub" }, `${fixed(m.params, m.params % 1 ? 1 : 0)}B${m.active ? `, ${fixed(m.active, 0)}B active` : ""}${m.params_source ? ` · ${m.params_source === "endpoint" ? "from endpoint" : m.params_source === "declared" ? "declared" : "from name"}` : ""}`) : (m.human ? null : h("div", { class: "sub" }, "endpoint doesn't report it"))),
-      h("td", {}, m.human ? "—" : h("div", {}, m.runs_on || h("span", { class: "muted" }, "not reported"), m.tokens_per_s ? h("div", { class: "sub" }, `${fixed(m.tokens_per_s, 1)} tokens/s measured`) : null)),
+      h("td", {}, m.human ? "—" : h("div", {}, m.runs_on || h("span", { class: "muted" }, "not reported"), m.tokens_per_s ? h("div", { class: "sub" }, `${tps(m.tokens_per_s)} tokens/s measured`) : null)),
       h("td", {}, h("div", { class: "avatars" }, ...m.contributors.map((handle) => h("a", { href: `#/leaderboard/${encodeURIComponent(handle)}`, title: handle }, avatar(handle, "xs"))))),
       h("td", { class: "num" }, int(m.conjectures)), h("td", { class: "num" }, int(m.proved)), h("td", { class: "num" }, int(m.falsified)),
       h("td", { class: "num" }, m.settle_rate === null ? "—" : `${Math.round(100 * m.settle_rate)}%`),
@@ -515,15 +544,8 @@
   function speedTag(s, long = false) {
     if (!s) return h("div", { class: "pc-speed none", title: "No model throughput reported" }, "— tok/s");
     const when = s.measured_at ? `measured ${ago(s.measured_at)}` : "startup benchmark";
-    return h("div", { class: `pc-speed${s.live ? " live" : ""}`, title: `${fixed(s.tokens_per_s, 1)} tokens/s${s.model ? ` · ${s.model}` : ""} · ${when}` },
-      "⚡ ", h("b", {}, fixed(s.tokens_per_s, s.tokens_per_s < 100 ? 1 : 0)), " tok/s", long ? h("span", { class: "muted" }, ` · ${s.live ? "live" : when}`) : null);
-  }
-  function ago(iso) {
-    const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
-    if (s < 90) return "just now";
-    if (s < 3600) return `${Math.round(s / 60)} min ago`;
-    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-    return `${Math.round(s / 86400)} d ago`;
+    return h("div", { class: `pc-speed${s.live ? " live" : ""}`, title: `${tps(s.tokens_per_s)} tokens/s${s.model ? ` · ${s.model}` : ""} · ${when}` },
+      "⚡ ", h("b", {}, tps(s.tokens_per_s)), " tok/s", long ? h("span", { class: "muted" }, ` · ${s.live ? "live" : when}`) : null);
   }
 
   function showProfile(p) {
@@ -845,7 +867,7 @@
     return info;
   }
   function describeDevice(d) {
-    return [d.gpu, d.cores ? `${d.cores} threads` : null, d.memory_gb ? `≥${d.memory_gb} GB memory` : null, d.platform, d.steps_per_s ? `${int(d.steps_per_s)} steps/s${d.engine === "webgpu" ? " on the GPU" : ""}` : null].filter(Boolean).join(" · ") || "nothing detectable";
+    return [d.gpu, d.cores ? `${d.cores} threads` : null, d.memory_gb ? `≥${d.memory_gb} GB memory` : null, d.platform, d.steps_per_s ? `${rate(d.steps_per_s, "steps")}${d.engine === "webgpu" ? " on the GPU" : ""}` : null].filter(Boolean).join(" · ") || "nothing detectable";
   }
   async function reportDevice() {
     if (!identity()) return;
@@ -868,8 +890,44 @@
       walker.worker.postMessage({ task, walk, seconds, maxPoints: 4000 });
     });
   }
+  const GPU_HELP = "To use your GPU in Chrome or Edge: turn on Settings → System → “Use graphics acceleration when available”, open chrome://gpu and check that WebGPU says “Hardware accelerated”, then reload this page. On Linux, if it still fails, enable chrome://flags/#enable-vulkan. Safari 26+ and Firefox 141+ also support WebGPU.";
   function showEngine(adapter) {
-    $("walk-engine").textContent = walker.engine === "webgpu" ? `GPU (WebGPU)${adapter ? ` · ${adapter}` : ""}` : "CPU, one core";
+    if (adapter) walker.adapter = adapter;
+    $("walk-engine").textContent = walker.engine === "webgpu" ? `GPU · ${walker.adapter || "WebGPU"}` : `CPU · one core${walker.gpuReason ? " (no GPU)" : ""}`;
+  }
+  function gpuNote() {
+    const note = $("walk-note");
+    if (walker.engine === "webgpu") {
+      note.textContent = "Runs on your GPU with WebGPU. It stops when you close this page.";
+      return;
+    }
+    note.replaceChildren(h("b", {}, "Running on the CPU: "), `${walker.gpuReason || "this browser has no WebGPU"}. `, GPU_HELP, " ",
+      h("button", { type: "button", class: "chip", onclick: () => checkGpu(true) }, "Check again"));
+  }
+  async function probeGpu() {
+    if (!navigator.gpu) return { ok: false, reason: "this browser has no WebGPU" };
+    try {
+      const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+      if (!adapter) return { ok: false, reason: "the browser gave this page no GPU (hardware acceleration may be off, or the GPU is blocklisted)" };
+      const info = adapter.info || {};
+      const name = [info.vendor, info.architecture].filter(Boolean).map((x) => x[0].toUpperCase() + x.slice(1)).join(" ") || "WebGPU";
+      if (info.isFallbackAdapter || /swiftshader|llvmpipe|software/i.test(`${info.vendor} ${info.description}`))
+        return { ok: false, reason: `only a software GPU is available (${name}), which is slower than the CPU walker` };
+      return { ok: true, name };
+    } catch (error) {
+      return { ok: false, reason: `WebGPU failed: ${error.message}` };
+    }
+  }
+  async function checkGpu(userAsked = false) {
+    if (walker.running && !userAsked) return;
+    const result = await probeGpu();
+    const engine = result.ok ? "webgpu" : "cpu";
+    if (engine !== walker.engine && walker.worker) { walker.worker.terminate(); walker.worker = null; }
+    walker.engine = engine;
+    walker.gpuReason = result.ok ? null : result.reason;
+    showEngine(result.name);
+    gpuNote();
+    if (userAsked) toast(result.ok ? `GPU ready: ${result.name}` : `Still no GPU: ${result.reason}`);
   }
   async function runBatch(task, walk, seconds) {
     const result = await runOnce(task, walk, seconds);
@@ -877,17 +935,18 @@
       // no usable WebGPU: fall back to the CPU walker for the rest of the session
       if (walker.worker) { walker.worker.terminate(); walker.worker = null; }
       walker.engine = "cpu";
+      walker.gpuReason = result.error === "webgpu-unavailable" ? "the browser gave this page no GPU" : `the GPU walker failed: ${result.error}`;
       showEngine();
-      $("walk-note").textContent = `WebGPU is not available here (${result.error === "webgpu-unavailable" ? "this browser or device does not support it" : result.error}), so the walk runs on one CPU core.`;
+      gpuNote();
       return runOnce(task, walk, seconds);
     }
     if (result.error) throw new Error(result.error);
-    showEngine(result.adapter);
+    showEngine(walker.adapter || result.adapter);
     return result;
   }
   function showTaskProgress(task) {
     const pct = Math.min(100, taskPct(task).pct);
-    $("walk-progress").textContent = `${pct.toFixed(0)}% of expected`;
+    $("walk-progress").textContent = `${pctText(pct)} of expected`;
     $("walk-bar").style.width = `${pct.toFixed(1)}%`;
     $("walk-task").replaceChildren(h("b", {}, `Task #${task.id}: ${task.bits}-bit group`), h("span", { class: "muted" }, ` · ${int(task.points_count)} points from everyone so far · find x with g^x = h mod p`));
   }
@@ -909,9 +968,10 @@
       const batch = await runBatch(task, walker.walks[task.id], duty >= 1 ? 8 : 2);
       if (!walker.running) return;
       walker.steps += batch.steps;
-      $("walk-rate").textContent = `${int(batch.steps / (batch.ms / 1000))} steps/s while running`;
+      $("walk-rate").textContent = rate(batch.steps / (batch.ms / 1000), "steps");
       if (!walker.rate) { walker.rate = Math.round(batch.steps / (batch.ms / 1000)); reportDevice(); }
       $("walk-steps").textContent = int(walker.steps);
+      $("walk-steps").title = `${exact(walker.steps)} steps`;
       setWalkState("submitting", "accent");
       const result = await authed(`/api/rho/tasks/${task.id}/points`, { points: batch.points, steps: batch.steps });
       walker.points += result.accepted || 0;
@@ -922,7 +982,7 @@
           result.collision ? "Your distinguished point collided with another contributor's, and the coordinator recovered " : "The coordinator recovered ", h("code", {}, `x = ${result.solution}`), ". Moving on to the next open task…");
         refresh();
       } else {
-        $("walk-message").textContent = `Last batch: ${result.accepted} new points accepted${result.duplicates ? `, ${result.duplicates} duplicates` : ""}${result.rejected ? `, ${result.rejected} rejected` : ""}.`;
+        $("walk-message").textContent = `Last batch: ${int(result.accepted)} new points accepted${result.duplicates ? `, ${int(result.duplicates)} duplicates` : ""}${result.rejected ? `, ${int(result.rejected)} rejected` : ""}.`;
       }
       if (duty < 1) {
         setWalkState("resting", "neutral");
@@ -1058,6 +1118,7 @@
 
   function initContribute() {
     for (const b of document.querySelectorAll(".mode-switch button")) b.addEventListener("click", () => setMode(b.dataset.mode));
+    checkGpu();
     setMode(localStorage.getItem("dlog.contribute.mode") || "lite");
     for (const b of document.querySelectorAll(".mcp-tabs button")) b.addEventListener("click", () => { mcpClient = b.dataset.client; renderMcp(); });
     $("mcp-form").addEventListener("submit", createMcp);
