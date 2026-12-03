@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Compare secp256k1 walk solvers by group operations on a fixed step budget.
+"""Compare curve walk solvers by group operations on a fixed step budget.
 
-Usage: ec_walk_benchmark.py [--label L] [--targets T] [--sandbox] [--json PATH] SOLVER...
+Usage: ec_walk_benchmark.py [--curve C] [--label L] [--targets T] [--sandbox] [--json PATH] SOLVER...
 SOLVER is a path to a solver file or a packaged name (ec_baseline).  All solvers run on the
-same deterministic self-generated challenges (label L); the first solver is the reference
-for the ratio CIs.
+same deterministic self-generated challenges (label L, one curve); the first solver is the
+reference for the ratio CIs.
 
-A full solve of a secp256k1 challenge is ~2^128.3 group operations, so correctness is never
+A full solve of a registered-curve challenge (secp256k1, P-256/secp256r1, P-384/secp384r1) is
+~2^128-2^192 group operations, so correctness is never
 the metric.  Each solver walks a fixed step budget and returns (steps << 32) | dps as
 telemetry; this script reports ops per step, steps per second, the distinguished-point rate
 against its 2^-8 expectation, and each run's fraction of the expected full-solve work.  That
@@ -20,7 +21,7 @@ import math
 from importlib.resources import files
 from pathlib import Path
 
-from dlog_rho import secp256k1
+from dlog_rho.curves import get_curve
 from dlog_rho.runner import run_generic
 from dlog_rho.stats import mean_ci, ratio_ci
 
@@ -39,14 +40,16 @@ def telemetry(case: dict) -> tuple[int, int]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("solvers", nargs="+")
+    parser.add_argument("--curve", default="secp256k1", help="secp256k1, p256/secp256r1, p384/secp384r1")
     parser.add_argument("--label", default="report-ec-v1")
     parser.add_argument("--targets", type=int, default=4)
     parser.add_argument("--sandbox", action="store_true", help="run inside Docker (default: subprocess)")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
-    cases = secp256k1.make_cases(args.label, targets=args.targets)
-    expected = secp256k1.expected_steps()
-    print(f"{len(cases)} self-generated secp256k1 challenges, label {args.label!r}; "
+    curve = get_curve(args.curve)
+    cases = curve.make_cases(args.label, targets=args.targets)
+    expected = curve.expected_steps()
+    print(f"{len(cases)} self-generated {curve.display} challenges, label {args.label!r}; "
           f"expected full-solve work sqrt(pi N / 2) ~ 2^{math.log2(expected):.1f}")
     rows = []
     reference = None

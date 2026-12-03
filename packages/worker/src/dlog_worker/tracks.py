@@ -85,7 +85,7 @@ def process_rho(job: dict[str, Any], agent: RhoAgent | None, *, sandbox: bool, c
     payload = job["payload"]
     if job["kind"] == "dp-walk":
         task = payload["task"]
-        if task.get("kind") == "secp256k1":
+        if task.get("kind", "safe-prime") != "safe-prime":
             points, steps = run_walks_ec(task, seconds=dp_seconds)
         else:
             points, steps = run_walks(task, seconds=dp_seconds)

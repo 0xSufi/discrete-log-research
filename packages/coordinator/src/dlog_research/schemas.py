@@ -62,7 +62,7 @@ class DistinguishedPoints(BaseModel):
 class RhoTaskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["safe-prime", "secp256k1"] = "safe-prime"
+    kind: str = Field(default="safe-prime", max_length=32)  # 'safe-prime' or a curve key/alias (validated by the service)
     bits: int | None = Field(default=None, ge=32, le=96)
     r: int = Field(default=32, ge=4, le=1024)
     theta_bits: int | None = Field(default=None, ge=2, le=28)

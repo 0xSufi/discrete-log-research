@@ -457,8 +457,9 @@
     const expected = Number(t.expected_steps) || Math.sqrt(Math.PI * Number(t.q) / 2);
     return { expected, pct: (100 * Number(t.steps_estimate ?? t.steps_total)) / expected };
   }
+  function isEc(t) { return (t.kind || "safe-prime") !== "safe-prime"; }
   function taskName(t) {
-    return t.kind === "secp256k1" ? "secp256k1" : `${t.bits}-bit group`;
+    return isEc(t) ? (t.display || t.kind) : `${t.bits}-bit group`;
   }
   function contributorsLine(t, top = 3) {
     const list = (t.contributors || []).slice(0, top).map((c) => `${c.contributor} (${int(c.points)})`).join(", ");
@@ -503,16 +504,16 @@
       h("tbody", {}, ...(t.contributors.length ? t.contributors.map((c, i) => h("tr", {}, h("td", { class: "num" }, offset + i + 1), h("td", {}, h("a", { class: "link", href: `#/leaderboard/${encodeURIComponent(c.contributor)}` }, c.contributor)),
         h("td", { class: "sub" }, c.worker, c.worker === t.solved_by ? " ✦ final point" : ""), h("td", { class: "num" }, int(c.points)), h("td", { class: "num" }, t.points_count ? `${(100 * c.points / t.points_count).toFixed(1)}%` : "—"))) : [h("tr", {}, h("td", { colspan: "5", class: "muted" }, "No points yet."))])))),
       h("div", { class: "pager", id: "drawer-pager" }));
-    openDrawer(`Task #${t.id} · ${t.status}`, t.kind === "secp256k1" ? "secp256k1 real-parameter walk (self-generated challenge)" : `${t.bits}-bit shared puzzle`, [
-      t.status === "solved" ? h("div", { class: "callout ok" }, t.kind === "secp256k1" ? `Solved: x = ${t.solution}, checked by the coordinator (x·G = h on secp256k1). Final point from ${t.solved_by}.` : `Solved: x = ${t.solution}, checked by the coordinator (g^x = h mod p). Final point from ${t.solved_by}.`)
-        : t.kind === "secp256k1" ? h("div", { class: "callout info" }, `Open. A full solve of secp256k1 is ~2^128.3 group operations — out of reach by design, and this challenge is self-generated (no real key). The bar measures pooled walking: verified distinguished points, i.e. the network's throughput and walk quality, never progress toward a break.`)
+    openDrawer(`Task #${t.id} · ${t.status}`, isEc(t) ? `${t.display || t.kind} real-parameter walk (self-generated challenge)` : `${t.bits}-bit shared puzzle`, [
+      t.status === "solved" ? h("div", { class: "callout ok" }, isEc(t) ? `Solved: x = ${t.solution}, checked by the coordinator (x·G = h on ${t.display || t.kind}). Final point from ${t.solved_by}.` : `Solved: x = ${t.solution}, checked by the coordinator (g^x = h mod p). Final point from ${t.solved_by}.`)
+        : isEc(t) ? h("div", { class: "callout info" }, `Open. A full solve of ${t.display || t.kind} is ~2^${Math.log2(expected).toFixed(1)} group operations — out of reach by design, and this challenge is self-generated (no real key). The bar measures pooled walking: verified distinguished points, i.e. the network's throughput and walk quality, never progress toward a break.`)
         : h("div", { class: "callout info" }, `Open. ${pctText(pct)} of the expected work is done (estimated from verified points). Solving is random, so it can finish well before or after 100%.`),
       section("Progress", h("div", { class: "bar" }, h("span", { style: `width:${Math.min(100, pct).toFixed(1)}%` })),
         facts([["Verified points", int(t.points_count)], ["Estimated steps", `≈${int(t.steps_estimate)}`], ["Expected steps", `~${int(expected)}`], ["Reported steps", int(t.steps_total)],
           ["Contributors", int(t.contributors_count)], ["Distinguished", `1 in 2^${t.theta_bits}`]])),
       section(`Contributors (${int(t.contributors_count)})`, tableBox),
-      t.kind === "secp256k1"
-        ? section("Instance", facts([["curve", "secp256k1 (y² = x³ + 7)"], ["g", "generator G (encoded 2x + parity)"], ["h (encoded)", t.h], ["q = group order N", t.q]]))
+      isEc(t)
+        ? section("Instance", facts([["curve", t.display || t.kind], ["g", "generator G (encoded 2x + parity)"], ["h (encoded)", t.h], ["q = group order", t.q]]))
         : section("Instance", facts([["p", t.p], ["g", t.g], ["h", t.h], ["q = (p−1)/2", t.q]])),
     ]);
     pager($("drawer-pager"), t.contributors_count, offset, 25, (next) => showTask(id, next));
@@ -978,12 +979,12 @@
     });
     $("admin-task-create").addEventListener("click", async () => {
       const kind = $("admin-task-kind").value;
-      const body = kind === "secp256k1" ? { kind } : { bits: Number($("admin-task-bits").value) };
+      const body = kind === "safe-prime" ? { bits: Number($("admin-task-bits").value) } : { kind };
       try { const t = await adminApi("POST", "/api/rho/tasks", body); toast(`Opened ${taskName(t)} puzzle #${t.id}`); } catch (error) { toast(error.message); }
       await refresh(); await loadAdmin(); renderAdmin();
     });
     $("admin-task-kind").addEventListener("change", () => {
-      $("admin-task-bits").disabled = $("admin-task-kind").value === "secp256k1";
+      $("admin-task-bits").disabled = $("admin-task-kind").value !== "safe-prime";
     });
     $("admin-conj-delete").addEventListener("click", async () => {
       const id = Number($("admin-conj-id").value);
@@ -1323,13 +1324,13 @@
   async function walkLoop() {
     while (walker.running) {
       const tasks = await getJSON("/api/rho/tasks");
-      // the in-tab walker does modular arithmetic only; secp256k1 tasks need curve math it does not have
+      // the in-tab walker does modular arithmetic only; curve tasks need curve math it does not have
       const open = tasks.filter((t) => t.status === "open");
-      const task = open.filter((t) => t.kind !== "secp256k1").sort((a, b) => a.bits - b.bits)[0];
+      const task = open.filter((t) => !isEc(t)).sort((a, b) => a.bits - b.bits)[0];
       if (!task) {
         setWalkState("waiting for a task", "warn");
         if (!walker.solvedNote) $("walk-message").textContent = open.length
-          ? "Only secp256k1 tasks are open; the in-tab walker cannot walk curves yet (Python workers can: dlog-worker --mode rho)."
+          ? "Only curve tasks are open; the in-tab walker cannot walk curves yet (Python workers can: dlog-worker --mode rho)."
           : "No open rho task right now. This tab will start walking as soon as one is created.";
         await new Promise((resolve) => setTimeout(resolve, 15000));
         continue;

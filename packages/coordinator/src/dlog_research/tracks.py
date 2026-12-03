@@ -7,7 +7,8 @@ worker's verdict for anything that earns points:
 * a *proved* conjecture is re-rendered from its parsed spec and re-checked with Lake here;
 * rho-v1 acceptance is recomputed from the verifier's per-case operation counts;
 * distinguished points are checked (g^a h^b = x, x distinguished) before they are stored, and a
-  collision's logarithm is checked with pow(g, x, p) == h; secp256k1 tasks verify a
+  collision's logarithm is checked with pow(g, x, p) == h; curve tasks (secp256k1, p256, p384)
+  verify a
   deterministic sample of points plus both sides of every collision, and a collision's
   logarithm is checked with encode(x*G) == h.
 """
@@ -95,7 +96,7 @@ CREATE TABLE IF NOT EXISTS rho_jobs (
 
 CREATE TABLE IF NOT EXISTS rho_tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL DEFAULT 'safe-prime' CHECK (kind IN ('safe-prime', 'secp256k1')),
+    kind TEXT NOT NULL DEFAULT 'safe-prime',  -- 'safe-prime' or a curve key from dlog_rho.curves
     bits INTEGER NOT NULL,
     p TEXT NOT NULL, q TEXT NOT NULL, g TEXT NOT NULL, h TEXT NOT NULL,
     r INTEGER NOT NULL,
@@ -485,16 +486,18 @@ class TrackService:
         from dlog_rho.groups import make_case
 
         rng = random.Random(seed if seed is not None else secrets.randbits(64))
-        if kind == "secp256k1":
-            from dlog_rho.secp256k1 import N, make_case as make_ec_case
+        if kind != "safe-prime":
+            from dlog_rho.curves import get_curve
 
-            bits = 256
-            case = make_ec_case("task-secp256k1", rng)
+            curve = get_curve(kind)  # raises ValueError for unknown curves
+            kind = curve.key  # aliases (secp256r1, nistp384, ...) store canonically
+            bits = curve.N.bit_length()
+            case = curve.make_case(f"task-{kind}", rng)
             # a Python walker does ~6k curve steps/s, so a fine threshold keeps pooled
             # statistics flowing: one distinguished point per ~2^16 steps (~11 s per walker)
             theta = theta_bits if theta_bits is not None else 16
-            stored = ("0", str(N), str(case["g"]), str(case["h"]))
-        elif kind == "safe-prime":
+            stored = ("0", str(curve.N), str(case["g"]), str(case["h"]))
+        else:
             if bits is None or not 32 <= bits <= 96:
                 raise ValueError("distributed tasks use 32..96-bit groups")
             case = make_case(f"task-{bits}", bits, rng)
@@ -502,8 +505,6 @@ class TrackService:
             # second, so a finer threshold would flood the coordinator with points to verify and store
             theta = theta_bits if theta_bits is not None else min(28, max(4, bits // 4 - 2, bits // 2 - 20))
             stored = (str(case["p"]), str(case["q"]), str(case["g"]), str(case["h"]))
-        else:
-            raise ValueError(f"unknown task kind {kind!r}")
         with self.db.transaction() as connection:
             task_id = connection.execute(
                 """INSERT INTO rho_tasks(kind, bits, p, q, g, h, r, theta_bits, walk_seed, status, created_at)
@@ -513,10 +514,14 @@ class TrackService:
         return self._task_public(task)
 
     def _task_public(self, row: Any) -> dict[str, Any]:
+        from dlog_rho.curves import CURVES
+
         item = dict(row)
-        return {key: item[key] for key in ("id", "kind", "bits", "p", "q", "g", "h", "r", "theta_bits", "walk_seed",
-                                           "status", "solution", "points_count", "steps_total", "collisions",
-                                           "created_at", "solved_at")}
+        out = {key: item[key] for key in ("id", "kind", "bits", "p", "q", "g", "h", "r", "theta_bits", "walk_seed",
+                                          "status", "solution", "points_count", "steps_total", "collisions",
+                                          "created_at", "solved_at")}
+        out["display"] = CURVES[item["kind"]].display if item["kind"] in CURVES else None
+        return out
 
     STEP_WINDOW = 60.0
 
@@ -554,22 +559,23 @@ class TrackService:
                 return {"accepted": 0, "rejected": 0, "solved": True, "solution": task["solution"], "collision": False}
             q = int(task["q"])
             mask = (1 << task["theta_bits"]) - 1
-            if task["kind"] == "secp256k1":
-                from dlog_rho import secp256k1 as ec
+            if task["kind"] != "safe-prime":
+                from dlog_rho.curves import get_curve
 
+                curve = get_curve(task["kind"])
                 h_enc = int(task["h"])
 
                 def cheap_ok(x: int) -> bool:
-                    if not 0 < x < 2 * ec.P or x & mask:
+                    if not 0 < x < 2 * curve.P or x & mask:
                         return False
                     try:
-                        ec.decode(x)
+                        curve.decode(x)
                     except ValueError:
                         return False
                     return True
 
                 def full_ok(x: int, a: int, b: int) -> bool:
-                    return ec.verify_point(x, a, b, h_enc)
+                    return curve.verify_point(x, a, b, h_enc)
 
                 def sampled(x: int) -> bool:
                     # full curve verification costs ~10^5x a safe-prime one, so only a
@@ -624,10 +630,11 @@ class TrackService:
                     continue
                 connection.execute("UPDATE rho_tasks SET collisions = collisions + 1 WHERE id = ?", (task_id,))
                 candidate = (a2 - a) * pow(b - b2, -1, q) % q
-                if task["kind"] == "secp256k1":
-                    from dlog_rho import secp256k1 as ec
+                if task["kind"] != "safe-prime":
+                    from dlog_rho.curves import get_curve
 
-                    if ec.encode(ec.mul_scalar(candidate)) == h_enc:
+                    curve = get_curve(task["kind"])
+                    if curve.encode(curve.mul_scalar(candidate)) == h_enc:
                         solution = candidate
                         break
                 elif pow(int(task["g"]), candidate, int(task["p"])) == int(task["h"]):
@@ -702,7 +709,7 @@ class TrackService:
         if row is None:
             raise LookupError("task not found")
         task = dict(row)
-        steps_a, steps_b, table = ec_step_table(task) if task["kind"] == "secp256k1" else step_table(task)
+        steps_a, steps_b, table = ec_step_table(task) if task["kind"] != "safe-prime" else step_table(task)
         out = {"task_id": task_id, "kind": task["kind"], "r": task["r"], "theta_bits": task["theta_bits"],
                "steps_a": [str(v) for v in steps_a], "steps_b": [str(v) for v in steps_b],
                "table": [str(v) for v in table]}

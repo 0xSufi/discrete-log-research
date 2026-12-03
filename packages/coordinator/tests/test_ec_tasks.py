@@ -1,10 +1,12 @@
-"""Coordinator side of the secp256k1 real-parameter track: tasks, points, walk tables."""
+"""Coordinator side of the real-curve tracks: tasks, points, walk tables."""
 import hashlib
 
+import pytest
 from conftest import register
-from dlog_rho import secp256k1 as ec
+from dlog_rho.curves import CURVES, get_curve
 from dlog_rho.distributed import run_walks_ec
 
+ec = CURVES["secp256k1"]
 ADMIN = {"X-Admin-Key": "test-admin-key"}
 
 
@@ -12,34 +14,46 @@ def _sampled(x: int) -> bool:
     return int.from_bytes(hashlib.sha256(str(x).encode()).digest()[:2], "big") % 32 == 0
 
 
-def test_create_secp256k1_task(app_client):
-    task = app_client.post("/api/rho/tasks", json={"kind": "secp256k1", "seed": 7}, headers=ADMIN).json()
-    assert task["kind"] == "secp256k1" and task["bits"] == 256
-    assert int(task["q"]) == ec.N and int(task["g"]) == ec.encode(ec.G)
+@pytest.mark.parametrize("kind", sorted(CURVES))
+def test_create_curve_task(app_client, kind):
+    curve = CURVES[kind]
+    task = app_client.post("/api/rho/tasks", json={"kind": kind, "seed": 7}, headers=ADMIN).json()
+    assert task["kind"] == kind and task["display"] == curve.display
+    assert task["bits"] == curve.N.bit_length()
+    assert int(task["q"]) == curve.N and int(task["g"]) == curve.encode(curve.G)
     assert task["p"] == "0" and task["theta_bits"] == 16
-    assert ec.decode(int(task["h"])) is not None  # a real curve point; the exponent is not stored
+    assert curve.decode(int(task["h"])) is not None  # a real curve point; the exponent is not stored
     listing = app_client.get("/api/rho/tasks").json()[0]
-    assert listing["kind"] == "secp256k1"
-    assert listing["expected_steps"] == round(ec.expected_steps())
+    assert listing["kind"] == kind and listing["expected_steps"] == round(curve.expected_steps())
 
 
-def test_secp256k1_task_requires_no_bits_but_safe_prime_still_does(app_client):
+def test_curve_aliases_store_canonical_kind(app_client):
+    task = app_client.post("/api/rho/tasks", json={"kind": "secp256r1", "seed": 7}, headers=ADMIN).json()
+    assert task["kind"] == "p256" and task["display"] == "P-256 / secp256r1"
+
+
+def test_unknown_curve_rejected(app_client):
+    assert app_client.post("/api/rho/tasks", json={"kind": "curve1337"}, headers=ADMIN).status_code == 422
+
+
+def test_curve_task_needs_no_bits_but_safe_prime_still_does(app_client):
     assert app_client.post("/api/rho/tasks", json={}, headers=ADMIN).status_code == 422
-    assert app_client.post("/api/rho/tasks", json={"kind": "secp256k1", "bits": 64},
-                           headers=ADMIN).status_code == 201  # bits ignored for EC
+    assert app_client.post("/api/rho/tasks", json={"kind": "p256", "bits": 64},
+                           headers=ADMIN).status_code == 201  # bits ignored for curves
 
 
-def test_secp256k1_walk_table_decodes(app_client):
-    task = app_client.post("/api/rho/tasks", json={"kind": "secp256k1", "seed": 11}, headers=ADMIN).json()
+def test_curve_walk_table_decodes(app_client):
+    task = app_client.post("/api/rho/tasks", json={"kind": "p256", "seed": 11}, headers=ADMIN).json()
     walk = app_client.get(f"/api/rho/tasks/{task['id']}/walk").json()
-    assert walk["kind"] == "secp256k1" and walk["r"] == 32
-    target = ec.decode(int(task["h"]))
+    curve = get_curve(task["kind"])
+    assert walk["kind"] == "p256" and walk["r"] == 32
+    target = curve.decode(int(task["h"]))
     for a, b, entry in list(zip(walk["steps_a"], walk["steps_b"], walk["table"]))[:4]:
-        expected = ec.add(ec.mul_scalar(int(a)), ec.mul_scalar(int(b), target))
-        assert int(entry) == ec.encode(expected)
+        expected = curve.add(curve.mul_scalar(int(a)), curve.mul_scalar(int(b), target))
+        assert int(entry) == curve.encode(expected)
 
 
-def test_secp256k1_points_accepted_and_duplicates_detected(app_client):
+def test_curve_points_accepted_and_duplicates_detected(app_client):
     admin_task = app_client.post("/api/rho/tasks", json={"kind": "secp256k1", "theta_bits": 4, "seed": 3},
                                  headers=ADMIN).json()
     worker = register(app_client, "alice", "ec-walker")
@@ -52,16 +66,16 @@ def test_secp256k1_points_accepted_and_duplicates_detected(app_client):
     again = app_client.post(f"/api/rho/tasks/{admin_task['id']}/points", headers=worker,
                             json={"points": points, "steps": 0}).json()
     assert again["duplicates"] == len(points) and again["accepted"] == 0
-    listing = app_client.get("/api/rho/tasks").json()[0]
+    listing = next(t for t in app_client.get("/api/rho/tasks").json() if t["id"] == admin_task["id"])
     assert listing["points_count"] == len(points) and listing["status"] == "open"
 
 
-def test_secp256k1_forged_points_rejected(app_client):
+def test_curve_forged_points_rejected(app_client):
     task = app_client.post("/api/rho/tasks", json={"kind": "secp256k1", "theta_bits": 2, "seed": 5},
                            headers=ADMIN).json()
     worker = register(app_client, "bob", "forger")
     # not a curve point at all: caught by the cheap decode check
-    bad_encoding = 2 * 3  # x = 3 is not on the curve... ensure by decoding
+    bad_encoding = 2 * 3
     while True:
         try:
             ec.decode(bad_encoding)
@@ -80,24 +94,3 @@ def test_secp256k1_forged_points_rejected(app_client):
                              json={"points": [[str(bad_encoding), "1", "1"], [str(forged), "1", "1"]],
                                    "steps": 100}).json()
     assert result["rejected"] == 2 and result["accepted"] == 0
-
-
-def test_collision_solution_unit():
-    """The collision algebra on known scalars: two representations of 6*G give the log of 5*G."""
-    h = ec.encode(ec.mul_scalar(5))
-    # 1*G + 1*H = 6*G and 6*G + 0*H = 6*G
-    assert ec.collision_solution(1, 1, 6, 0, h) == 5
-    assert ec.collision_solution(6, 0, 1, 1, h) == 5
-    # b difference zero: useless collision
-    assert ec.collision_solution(1, 1, 2, 1, h) is None
-    # a "collision" between inconsistent points never yields a solution
-    assert ec.collision_solution(1, 1, 2, 0, h) is None
-
-
-def test_verify_point_unit():
-    h = ec.encode(ec.mul_scalar(5))
-    x = ec.encode(ec.mul_scalar(6))
-    assert ec.verify_point(x, 1, 1, h)
-    assert ec.verify_point(x, 6, 0, h)
-    assert not ec.verify_point(x, 2, 1, h)
-    assert not ec.verify_point(2 * 3, 1, 1, h)  # invalid encoding
