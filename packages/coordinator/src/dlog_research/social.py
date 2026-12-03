@@ -348,6 +348,8 @@ def community(db: Any, dash: dict[str, Any], tracks: Any, lean: dict[str, Any]) 
             "headline_model": models[0] if models else None, "largest_model": biggest,
             **_presence(presence.get(handle)), "speed": _speed(speed.get(handle)),
         })
+    for position, person in enumerate(people, 1):  # rank among people only (system accounts are hidden)
+        person["rank"] = position
 
     # model leaderboard: which models do verified research best
     board: dict[str, dict[str, Any]] = {}
