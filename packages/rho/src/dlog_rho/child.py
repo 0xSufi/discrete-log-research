@@ -1,0 +1,124 @@
+"""Sandboxed evaluator for rho-v1 candidates (run as a separate process / Docker container).
+
+The candidate implements ``solve(G, g, h) -> int`` where ``G`` is a *counting generic-group
+oracle* for the order-``q`` subgroup of ``Z_p^*``:
+
+* ``G.order``  – the prime group order ``q``;  ``G.identity`` – ``1``;  ``G.seed`` – a per-case seed;
+* ``G.mul(a, b)``, ``G.sqr(a)`` – one group operation each;
+* ``G.pow(a, e)`` – charged as square-and-multiply: ``bitlen(e) - 1`` squarings + ``popcount(e) - 1``
+  multiplications (``e`` reduced mod ``q``);
+* ``G.inv(a)`` – charged as ``pow(a, q - 1)``;
+* ``G.ops()`` – operations used so far.
+
+Elements are integers, so candidates may hash/compare/partition them freely.  The modulus ``p`` is
+not exposed.  The child reports per-case operation counts, wall time and correctness.
+"""
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import json
+import resource
+import sys
+import time
+from pathlib import Path
+
+
+def pow_cost(e: int) -> int:
+    if e <= 1:
+        return 0
+    return e.bit_length() - 1 + bin(e).count("1") - 1
+
+
+def make_group(p: int, q: int, seed: int):
+    counter = [0]
+
+    def mul(a: int, b: int) -> int:
+        counter[0] += 1
+        return a * b % p
+
+    def sqr(a: int) -> int:
+        counter[0] += 1
+        return a * a % p
+
+    def gpow(a: int, e: int) -> int:
+        e %= q
+        counter[0] += pow_cost(e)
+        return pow(a, e, p)
+
+    def inv(a: int) -> int:
+        counter[0] += pow_cost(q - 1)
+        return pow(a, q - 1, p)
+
+    def ops() -> int:
+        return counter[0]
+
+    class Group:
+        __slots__ = ()
+        order = q
+        identity = 1
+
+    group = Group()
+    # attach methods as plain attributes of the class namespace (no access to p via attributes)
+    Group.mul = staticmethod(mul)
+    Group.sqr = staticmethod(sqr)
+    Group.pow = staticmethod(gpow)
+    Group.inv = staticmethod(inv)
+    Group.ops = staticmethod(ops)
+    Group.seed = seed
+    return group, counter
+
+
+class LimitedOutput(io.TextIOBase):
+    def __init__(self, limit: int = 16384):
+        self.remaining = limit
+
+    def write(self, text: str) -> int:
+        self.remaining -= len(text)
+        if self.remaining < 0:
+            raise RuntimeError("solver output limit exceeded")
+        return len(text)
+
+
+def emit(payload: dict) -> None:
+    sys.__stdout__.write(json.dumps(payload, separators=(",", ":")) + "\n")
+
+
+def main() -> None:
+    solver_path, cases_path, memory_text, cpu_text = sys.argv[1:5]
+    memory_bytes = max(64, min(int(memory_text), 4096)) * 1024 * 1024
+    cpu_seconds = max(1, min(int(cpu_text), 3600))
+    resource.setrlimit(resource.RLIMIT_AS, (memory_bytes, memory_bytes))
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 1))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1024 * 1024, 1024 * 1024))
+    cases = json.loads(Path(cases_path).read_text())
+    if not isinstance(cases, list) or not 1 <= len(cases) <= 256:
+        raise ValueError("invalid case list")
+    output = LimitedOutput()
+    details = []
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+        spec = importlib.util.spec_from_file_location("candidate_solver", solver_path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        solve = getattr(module, "solve")
+        for case in cases:
+            p, q, g, h = int(case["p"]), int(case["q"]), int(case["g"]), int(case["h"])
+            group, counter = make_group(p, q, int(case["seed"]))
+            started = time.perf_counter()
+            answer = solve(group, g, h)
+            elapsed = time.perf_counter() - started
+            correct = isinstance(answer, int) and not isinstance(answer, bool) and pow(g, answer % q, p) == h
+            details.append({"id": case["id"], "correct": correct, "ops": counter[0],
+                            "ms": round(elapsed * 1000, 3)})
+    correct = sum(item["correct"] for item in details)
+    emit({"ok": True, "correct": correct, "total": len(details), "all_correct": correct == len(details),
+          "cases": details})
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BaseException as error:  # noqa: BLE001 - report every failure to the parent
+        emit({"ok": False, "error": f"{type(error).__name__}: {error}"[:2000]})
+        sys.exit(2)
