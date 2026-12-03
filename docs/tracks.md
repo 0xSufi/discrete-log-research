@@ -146,7 +146,7 @@ points encoded as integers `2x + parity` (infinity encodes as `0`), so r-adding 
 `pow` is double-and-add charged as square-and-multiply, and `inv` (negation) costs 1.
 
 Challenges are self-generated (`h = x·G` for a random, never-stored `x`); no external keys or
-signatures are ever targets. A full solve is ~2^128.6 group operations (`expected_steps()`), so
+signatures are ever targets. A full solve is ~2^128.3 group operations (`expected_steps()`), so
 `all_correct` is never the metric here. The track measures algorithmic improvement: ops per
 walk step, walk-table setup cost, and distinguished-point throughput, all counted by the same
 oracle. The scoreboard framing is "fraction of expected steps", which measures walk quality,

@@ -8,7 +8,7 @@ which makes the encoding injective on affine points and lets generic-group solve
 hash, mask and partition elements exactly as in the safe-prime track.
 
 Challenges are self-generated: a case stores ``h = x*G`` for a random ``x`` that is
-never recorded.  Solving one is a ~2^128-operation task; the track measures
+never recorded.  Solving one is a ~2^128.3-operation task; the track measures
 *algorithmic* improvements (walk structure, ops per step), never proximity to a break.
 """
 from __future__ import annotations
@@ -93,5 +93,5 @@ def make_cases(label: str, *, groups: int = 1, targets: int = 4) -> list[dict]:
 
 
 def expected_steps() -> float:
-    """Expected rho walk steps for a full solve, sqrt(pi * N / 2) ~ 2^128.6."""
+    """Expected rho walk steps for a full solve, sqrt(pi * N / 2) ~ 2^128.3."""
     return math.sqrt(math.pi * N / 2)
