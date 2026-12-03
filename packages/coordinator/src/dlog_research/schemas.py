@@ -64,5 +64,5 @@ class RhoTaskRequest(BaseModel):
 
     bits: int = Field(ge=32, le=96)
     r: int = Field(default=32, ge=4, le=1024)
-    theta_bits: int | None = Field(default=None, ge=2, le=24)
+    theta_bits: int | None = Field(default=None, ge=2, le=28)
     seed: int | None = None

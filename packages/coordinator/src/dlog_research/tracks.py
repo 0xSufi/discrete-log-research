@@ -479,7 +479,9 @@ class TrackService:
             raise ValueError("distributed tasks use 32..96-bit groups")
         rng = random.Random(seed if seed is not None else secrets.randbits(64))
         case = make_case(f"task-{bits}", bits, rng)
-        theta = theta_bits if theta_bits is not None else max(4, bits // 4 - 2)
+        # about 2^20 distinguished points per task, whatever its size: GPU walkers cover 2^34 steps a
+        # second, so a finer threshold would flood the coordinator with points to verify and store
+        theta = theta_bits if theta_bits is not None else min(28, max(4, bits // 4 - 2, bits // 2 - 20))
         with self.db.transaction() as connection:
             task_id = connection.execute(
                 """INSERT INTO rho_tasks(bits, p, q, g, h, r, theta_bits, walk_seed, status, created_at)
