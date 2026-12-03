@@ -216,6 +216,16 @@ def _presence(seen: tuple[float, str] | None) -> dict[str, Any]:
             "last_seen": datetime.fromtimestamp(when, timezone.utc).isoformat(), "via": via}
 
 
+def _speed(entry: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Latest tokens/s reported by the person's worker; `live` if measured in the last 5 minutes."""
+    if not entry:
+        return None
+    measured = entry["at"]
+    return {"tokens_per_s": entry["tokens_per_s"], "model": entry.get("model"),
+            "source": "live" if measured else "benchmark", "live": bool(measured) and time.time() - measured < 300,
+            "measured_at": datetime.fromtimestamp(measured, timezone.utc).isoformat() if measured else None}
+
+
 def community(db: Any, dash: dict[str, Any], tracks: Any, lean: dict[str, Any]) -> dict[str, Any]:
     extra = tracks.extra_points()
     usage: dict[str, dict[str, dict[str, int]]] = {}
@@ -235,6 +245,7 @@ def community(db: Any, dash: dict[str, Any], tracks: Any, lean: dict[str, Any]) 
         slot[field] += n
 
     presence: dict[str, tuple[float, str]] = {}
+    speed: dict[str, dict[str, Any]] = {}
     with db.read() as connection:
         for row in connection.execute("SELECT handle, created_at FROM contributors ORDER BY created_at, id"):
             joined[row["handle"]] = row["created_at"]
@@ -242,6 +253,12 @@ def community(db: Any, dash: dict[str, Any], tracks: Any, lean: dict[str, Any]) 
                 """SELECT c.handle, w.name, w.capabilities_json, w.last_seen FROM workers w
                 JOIN contributors c ON c.id = w.contributor_id"""):
             caps = json.loads(row["capabilities_json"] or "{}")
+            thr = caps.get("throughput") or {}
+            bench = (caps.get("llm_meta") or {}).get("tokens_per_s")
+            if thr.get("tokens_per_s") and thr.get("at", 0) > speed.get(row["handle"], {}).get("at", -1):
+                speed[row["handle"]] = {"tokens_per_s": thr["tokens_per_s"], "at": thr["at"], "model": caps.get("llm")}
+            elif bench and row["handle"] not in speed:
+                speed[row["handle"]] = {"tokens_per_s": bench, "at": 0, "model": caps.get("llm")}
             if row["last_seen"] > presence.get(row["handle"], (0.0, ""))[0]:
                 presence[row["handle"]] = (row["last_seen"], caps.get("mode") or "worker")
             device = device_entry(row["name"], caps)
@@ -329,7 +346,7 @@ def community(db: Any, dash: dict[str, Any], tracks: Any, lean: dict[str, Any]) 
             "human_proved": human_proved.get(handle, 0),
             "badges": specials + badges, "earned": len(specials) + sum(b["earned"] for b in badges),
             "headline_model": models[0] if models else None, "largest_model": biggest,
-            **_presence(presence.get(handle)),
+            **_presence(presence.get(handle)), "speed": _speed(speed.get(handle)),
         })
 
     # model leaderboard: which models do verified research best

@@ -152,6 +152,15 @@ class ResearchService:
     def update_profile(self, worker: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         """Self-reported hardware/model description shown on profiles (display only; never scored)."""
         allowed = {key: profile[key] for key in ("hardware", "llm_meta", "device") if key in profile}
+        if "throughput" in profile:  # live tokens/s of the worker's model, measured by the worker
+            raw = profile["throughput"] if isinstance(profile["throughput"], dict) else {}
+            try:
+                rate = float(raw.get("tokens_per_s"))
+            except (TypeError, ValueError):
+                raise ServiceError(422, "throughput.tokens_per_s must be a number") from None
+            if not 0 < rate < 100_000:
+                raise ServiceError(422, "throughput.tokens_per_s out of range")
+            allowed["throughput"] = {"tokens_per_s": round(rate, 1), "at": time.time()}
         if len(dumps(allowed).encode()) > 4096:
             raise ServiceError(413, "profile exceeds 4 KiB")
         with self.db.transaction() as connection:

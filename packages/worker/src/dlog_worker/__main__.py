@@ -229,6 +229,8 @@ def run_tracks(client: CoordinatorClient, args: argparse.Namespace) -> None:
     from .tracks import ConjectureAgent, RhoAgent, process_conjecture, process_rho
 
     model = None if args.no_llm else ChatModel(args.llm_base_url, args.model, os.getenv("OPENAI_API_KEY", ""))
+    if model is not None:
+        model.on_measure = throughput_reporter(client)
     modes = ["conjecture", "rho"] if args.mode == "all" else [args.mode]
     done = 0
     turn = 0
@@ -281,6 +283,22 @@ def run_tracks(client: CoordinatorClient, args: argparse.Namespace) -> None:
         except KeyboardInterrupt:
             print("Worker stopped")
             return
+
+
+def throughput_reporter(client, every: float = 15.0):
+    """Send the model's measured tokens/s to the coordinator (live on the leaderboard), at most every 15 s."""
+    import time
+    from datetime import datetime, timezone
+
+    last = [0.0]
+
+    def report(tokens_per_s: float, tokens: int) -> None:
+        if time.time() - last[0] < every:
+            return
+        last[0] = time.time()
+        client.update_profile({"throughput": {"tokens_per_s": tokens_per_s, "tokens": tokens,
+                                              "measured_at": datetime.now(timezone.utc).isoformat()}})
+    return report
 
 
 def report_profile(client, args) -> None:

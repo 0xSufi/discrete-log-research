@@ -473,6 +473,7 @@
         h("div", { class: "pc-pts" }, h("b", {}, int(p.stats.points)), " pts"),
         h("div", { class: "pc-model" }, model ? h("span", { class: `size-pill s-${model.size.key}` }, model.human ? "Human" : model.size.label) : h("span", { class: "size-pill s-unknown" }, "CPU"),
           model && !model.human ? h("span", { class: "pc-mname" }, model.display_name || model.name) : null),
+        speedTag(p.speed),
         h("div", { class: "pc-badges" }, ...earned.slice(0, 5).map((b) => h("span", { class: `bdg-i${b.tier ? ` t-${b.tier}` : ""}`, title: b.label }, b.icon)),
           earned.length > 5 ? h("span", { class: "muted small" }, `+${earned.length - 5}`) : null));
     }) : [h("p", { class: "muted" }, "No contributors yet.")]));
@@ -511,6 +512,12 @@
     return h("span", { class: `presence${p.live ? " live" : ""}`, title: label, "aria-label": label },
       h("span", { class: "presence-dot" }), withText ? h("span", {}, p.live ? `Live · ${p.via}` : p.last_seen ? `Last active ${ago(p.last_seen)}` : "Offline") : (p.live ? h("span", {}, "Live") : null));
   }
+  function speedTag(s, long = false) {
+    if (!s) return h("div", { class: "pc-speed none", title: "No model throughput reported" }, "— tok/s");
+    const when = s.measured_at ? `measured ${ago(s.measured_at)}` : "startup benchmark";
+    return h("div", { class: `pc-speed${s.live ? " live" : ""}`, title: `${fixed(s.tokens_per_s, 1)} tokens/s${s.model ? ` · ${s.model}` : ""} · ${when}` },
+      "⚡ ", h("b", {}, fixed(s.tokens_per_s, s.tokens_per_s < 100 ? 1 : 0)), " tok/s", long ? h("span", { class: "muted" }, ` · ${s.live ? "live" : when}`) : null);
+  }
   function ago(iso) {
     const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
     if (s < 90) return "just now";
@@ -522,7 +529,7 @@
   function showProfile(p) {
     const t = p.breakdown || {};
     openDrawer(`Rank ${p.rank} · ${int(p.stats.points)} points`, p.handle, [
-      h("div", { class: "profile-head" }, avatar(p.handle, "lg"), h("div", {}, presenceDot(p, true), h("div", { class: "muted small" }, "Joined ", time(p.joined)), h("div", { class: "badge-row" }, ...p.badges.filter((b) => b.earned).map(badgePill)))),
+      h("div", { class: "profile-head" }, avatar(p.handle, "lg"), h("div", {}, presenceDot(p, true), p.speed ? speedTag(p.speed, true) : null, h("div", { class: "muted small" }, "Joined ", time(p.joined)), h("div", { class: "badge-row" }, ...p.badges.filter((b) => b.earned).map(badgePill)))),
       section("Hardware", p.devices && p.devices.length ? h("div", { class: "pc-models" }, ...p.devices.map(deviceChip))
         : h("p", { class: "muted" }, "No hardware reported.")),
       section("Models", p.models.length ? h("div", { class: "table-wrap" }, h("table", { class: "table compact" },

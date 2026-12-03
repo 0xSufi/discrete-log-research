@@ -89,3 +89,18 @@ def test_task_paging_and_ladder(app_client, monkeypatch):
     assert queued["bits"] == 52 and queued["status"] == "open"
     solved = app_client.get("/api/rho/tasks/page", params={"status": "solved", "limit": 2, "offset": 2}).json()
     assert solved["total"] == 3 and len(solved["tasks"]) == 1
+
+
+def test_presence_and_live_throughput(app_client):
+    token = app_client.post("/api/workers/register", json={"contributor": "speedy", "name": "w-1",
+                                                           "capabilities": {"mode": "conjecture", "llm": "qwen3-8b"}}).json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    assert app_client.post("/api/workers/profile", json={"throughput": {"tokens_per_s": "fast"}}, headers=headers).status_code == 422
+    assert app_client.post("/api/workers/profile", json={"throughput": {"tokens_per_s": 31.24}}, headers=headers).status_code == 200
+    # a verified result puts the contributor on the leaderboard
+    spec = {"title": "all decompose", "quantity": "decomp2_count", "factor_base": {"kind": "lowdeg"}, "relation": "==",
+            "rhs": {"expr": "pow2(n)"}, "n_range": [8, 8]}
+    assert app_client.post("/api/conjectures/evaluate", json={"conjecture": spec}, headers=headers).json()["status"] == "falsified"
+    person = next(p for p in app_client.get("/api/community").json()["people"] if p["handle"] == "speedy")
+    assert person["live"] is True and person["last_seen"]
+    assert person["speed"]["tokens_per_s"] == 31.2 and person["speed"]["live"] is True and person["speed"]["source"] == "live"

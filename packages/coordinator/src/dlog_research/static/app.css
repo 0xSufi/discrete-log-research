@@ -438,3 +438,8 @@ a.task:hover { background: var(--surface-2); }
 #mcp-prompt { word-break: normal; }
 @media (max-width: 760px) { .mode-switch { grid-template-columns: 1fr; } }
 .lite > * + *, #admin-body > * + * { margin-top: 16px; }
+.pc-speed { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pc-speed b { color: var(--text); font-weight: 650; }
+.pc-speed.live b { color: var(--green, #1a7f37); }
+.pc-speed.none { opacity: .6; }
+.profile-head .pc-speed { font-size: 13px; text-align: left; margin-bottom: 2px; }
