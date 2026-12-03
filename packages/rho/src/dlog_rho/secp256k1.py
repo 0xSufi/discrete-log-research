@@ -86,10 +86,40 @@ def make_cases(label: str, *, groups: int = 1, targets: int = 4) -> list[dict]:
     cases = []
     for group in range(groups):
         for target in range(targets):
-            x = rng.randrange(1, N)
-            cases.append({"id": f"{label}-g{group}-t{target}", "kind": "secp256k1", "q": N,
-                          "g": encode(G), "h": encode(mul_scalar(x)), "seed": rng.getrandbits(48)})
+            cases.append(make_case(f"{label}-g{group}-t{target}", rng))
     return cases
+
+
+def make_case(case_id: str, rng: random.Random) -> dict:
+    """One self-generated challenge; the exponent is drawn and discarded."""
+    x = rng.randrange(1, N)
+    return {"id": case_id, "kind": "secp256k1", "q": N, "g": encode(G),
+            "h": encode(mul_scalar(x)), "seed": rng.getrandbits(48)}
+
+
+def verify_point(x: int, a: int, b: int, h: int) -> bool:
+    """Full check that an encoded point x equals a*G + b*H (two scalar multiplications)."""
+    try:
+        point = decode(x)
+        target = decode(h)
+    except ValueError:
+        return False
+    return point == add(mul_scalar(a % N), mul_scalar(b % N, target))
+
+
+def collision_solution(a1: int, b1: int, a2: int, b2: int, h: int) -> int | None:
+    """Candidate log from two walks reaching one point: (a1 - a2) / (b2 - b1) mod N.
+
+    Returned only if it actually solves encode(x*G) == h; a collision between a genuine and a
+    forged point yields None.
+    """
+    if (b2 - b1) % N == 0:
+        return None
+    candidate = (a1 - a2) * pow(b2 - b1, -1, N) % N
+    try:
+        return candidate if encode(mul_scalar(candidate)) == h else None
+    except ValueError:
+        return None
 
 
 def expected_steps() -> float:
