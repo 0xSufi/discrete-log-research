@@ -5,9 +5,9 @@ so distinguished points submitted by different contributors can collide on the c
 Workers use direct modular arithmetic here (speed matters); correctness of a collision is
 re-checked by the coordinator with ``pow(g, x, p) == h``.
 
-Tasks with ``kind == "secp256k1"`` walk the curve instead: the table holds encoded points
-``a*G + b*H``, one point addition per step, and the coordinator re-checks a collision with
-``encode(x*G) == h``.
+Tasks whose ``kind`` names a registered curve (secp256k1, p256, p384) walk the curve instead:
+the table holds encoded points ``a*G + b*H``, one point addition per step, and the coordinator
+re-checks a collision with ``encode(x*G) == h``.
 """
 from __future__ import annotations
 
@@ -54,28 +54,31 @@ def run_walks(task: dict, *, seconds: float = 20.0, max_points: int = 4000) -> t
 
 
 def ec_step_table(task: dict) -> tuple[list[int], list[int], list[int]]:
-    """The shared r-adding table of an secp256k1 task; entries are encoded points a*G + b*H."""
-    from .secp256k1 import add, decode, encode, mul_scalar
+    """The shared r-adding table of a curve task; entries are encoded points a*G + b*H."""
+    from .curves import get_curve
 
+    curve = get_curve(task["kind"])
     q, h = int(task["q"]), int(task["h"])
     rng = random.Random(int(task["walk_seed"]))
     r = int(task["r"])
     steps_a = [rng.randrange(q) for _ in range(r)]
     steps_b = [rng.randrange(q) for _ in range(r)]
-    target = decode(h)
-    table = [encode(add(mul_scalar(a), mul_scalar(b, target))) for a, b in zip(steps_a, steps_b)]
+    target = curve.decode(h)
+    table = [curve.encode(curve.add(curve.mul_scalar(a), curve.mul_scalar(b, target)))
+             for a, b in zip(steps_a, steps_b)]
     return steps_a, steps_b, table
 
 
 def run_walks_ec(task: dict, *, seconds: float = 20.0, max_points: int = 4000) -> tuple[list[list[str]], int]:
     """EC variant of run_walks: same walk, one point addition per step on encoded points."""
-    from .secp256k1 import G, N, add, decode, encode, mul_scalar
+    from .curves import get_curve
 
+    curve = get_curve(task["kind"])
     q, h = int(task["q"]), int(task["h"])
     r, theta_bits = int(task["r"]), int(task["theta_bits"])
     steps_a, steps_b, table = ec_step_table(task)
-    target = decode(h)
-    decoded_table = [decode(entry) for entry in table]
+    target = curve.decode(h)
+    decoded_table = [curve.decode(entry) for entry in table]
     mask = (1 << theta_bits) - 1
     max_len = 20 << theta_bits
     rng = random.Random(secrets.randbits(64))
@@ -85,15 +88,15 @@ def run_walks_ec(task: dict, *, seconds: float = 20.0, max_points: int = 4000) -
     while time.monotonic() < deadline and len(points) < max_points:
         a = rng.randrange(q)
         b = rng.randrange(q)
-        point = add(mul_scalar(a), mul_scalar(b, target))
-        x = encode(point)
+        point = curve.add(curve.mul_scalar(a), curve.mul_scalar(b, target))
+        x = curve.encode(point)
         for _ in range(max_len):
             if x & mask == 0:
                 points.append([str(x), str(a % q), str(b % q)])
                 break
             j = x % r
-            point = add(point, decoded_table[j])
-            x = encode(point)
+            point = curve.add(point, decoded_table[j])
+            x = curve.encode(point)
             a += steps_a[j]
             b += steps_b[j]
             steps += 1

@@ -15,7 +15,7 @@ from .policy import check_generic_source
 from .stats import mean_ci, ratio_ci
 
 CHILD_PATH = Path(__file__).with_name("child.py")
-SECP_PATH = Path(__file__).with_name("secp256k1.py")
+CURVES_PATH = Path(__file__).with_name("curves.py")
 DEFAULT_IMAGE = os.getenv("DLOG_SANDBOX_IMAGE", "python:3.11-slim")
 
 
@@ -27,7 +27,7 @@ def _docker(directory: Path, name: str, memory_mb: int) -> list[str]:
             "--security-opt", "no-new-privileges", "--user", "65534:65534", "--pids-limit", "64",
             "--memory", f"{memory_mb}m", "--memory-swap", f"{memory_mb}m", "--cpus", "1",
             "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
-            "--volume", f"{CHILD_PATH}:/child.py:ro", "--volume", f"{SECP_PATH}:/secp256k1.py:ro",
+            "--volume", f"{CHILD_PATH}:/child.py:ro", "--volume", f"{CURVES_PATH}:/curves.py:ro",
             "--volume", f"{directory / 'solver.py'}:/solver.py:ro",
             "--volume", f"{directory / 'cases.json'}:/cases.json:ro",
             DEFAULT_IMAGE, "python", "-I", "-B", "/child.py", "/solver.py", "/cases.json"]

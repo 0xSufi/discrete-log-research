@@ -1,12 +1,12 @@
-"""secp256k1 baseline: Pollard rho r-adding walk with distinguished points, fixed step budget.
+"""Real-curve baseline: Pollard rho r-adding walk with distinguished points, fixed step budget.
 
 Same walk shape as the safe-prime baseline (r = 20, theta = 2^-8, walks abandoned after
-20/theta steps), but a full solve is ~2^128.3 steps, so this solver walks exactly
-STEP_TARGET steps and returns telemetry instead of an answer:
+20/theta steps), but a full solve on a registered curve is ~2^128-2^192 steps, so this solver
+walks exactly STEP_TARGET steps and returns telemetry instead of an answer:
 
     (steps << 32) | distinguished_points
 
-The evaluator reports that integer as ``answer`` for secp256k1 cases; ``correct`` is always
+The evaluator reports that integer as ``answer`` for curve cases; ``correct`` is always
 False and is never the metric.  The benchmark compares ops per step, wall time per step and
 distinguished-point rate between solvers running the same budget.
 """

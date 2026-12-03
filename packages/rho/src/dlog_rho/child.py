@@ -11,10 +11,10 @@ oracle* for the order-``q`` subgroup of ``Z_p^*``:
 * ``G.ops()`` – operations used so far.
 
 Elements are integers, so candidates may hash/compare/partition them freely.  The modulus ``p`` is
-not exposed.  Cases with ``"kind": "secp256k1"`` use an elliptic-curve oracle instead (group order
-``N`` hardcoded, elements are encoded points, ``mul`` is a point addition, ``inv`` a negation);
-correctness there is ``encode(answer * G) == h``.  The child reports per-case operation counts,
-wall time and correctness.
+not exposed.  Cases whose ``kind`` names a registered curve (``secp256k1``, ``p256``, ``p384``)
+use an elliptic-curve oracle instead (elements are encoded points, ``mul`` is a point addition,
+``inv`` a negation); correctness there is ``encode(answer * G) == h``.  The child reports
+per-case operation counts, wall time and correctness.
 """
 from __future__ import annotations
 
@@ -34,43 +34,43 @@ def pow_cost(e: int) -> int:
     return e.bit_length() - 1 + bin(e).count("1") - 1
 
 
-def load_secp():
-    """Load the mounted sibling secp256k1.py (also works inside the Docker sandbox)."""
-    spec = importlib.util.spec_from_file_location("secp256k1_ref", Path(__file__).with_name("secp256k1.py"))
+def load_curves():
+    """Load the mounted sibling curves.py (also works inside the Docker sandbox)."""
+    spec = importlib.util.spec_from_file_location("curves_ref", Path(__file__).with_name("curves.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def make_ec_group(seed: int, secp):
-    """Counting generic-group oracle for secp256k1; elements are encoded point integers."""
+def make_ec_group(seed: int, curve):
+    """Counting generic-group oracle for a registered curve; elements are encoded point integers."""
     counter = [0]
 
     def mul(a: int, b: int) -> int:
         counter[0] += 1
-        return secp.encode(secp.add(secp.decode(a), secp.decode(b)))
+        return curve.encode(curve.add(curve.decode(a), curve.decode(b)))
 
     def sqr(a: int) -> int:
         counter[0] += 1
-        point = secp.decode(a)
-        return secp.encode(secp.add(point, point))
+        point = curve.decode(a)
+        return curve.encode(curve.add(point, point))
 
     def gpow(a: int, e: int) -> int:
-        e %= secp.N
+        e %= curve.N
         counter[0] += pow_cost(e)
-        return secp.encode(secp.mul_scalar(e, secp.decode(a)))
+        return curve.encode(curve.mul_scalar(e, curve.decode(a)))
 
     def inv(a: int) -> int:
         counter[0] += 1  # negation is cheap on a curve; unlike Z_p* it is not a pow
-        point = secp.decode(a)
-        return secp.encode(None if point is None else (point[0], -point[1] % secp.P))
+        point = curve.decode(a)
+        return curve.encode(None if point is None else (point[0], -point[1] % curve.P))
 
     def ops() -> int:
         return counter[0]
 
     class Group:
         __slots__ = ()
-        order = secp.N
+        order = curve.N
         identity = 0
 
     group = Group()
@@ -149,7 +149,7 @@ def main() -> None:
         raise ValueError("invalid case list")
     output = LimitedOutput()
     details = []
-    secp = None
+    curves = None
     with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
         spec = importlib.util.spec_from_file_location("candidate_solver", solver_path)
         module = importlib.util.module_from_spec(spec)
@@ -157,16 +157,18 @@ def main() -> None:
         solve = getattr(module, "solve")
         for case in cases:
             g, h = int(case["g"]), int(case["h"])
-            if case.get("kind") == "secp256k1":
-                if secp is None:
-                    secp = load_secp()
-                q = secp.N
-                group, counter = make_ec_group(int(case["seed"]), secp)
+            kind = case.get("kind", "safe-prime")
+            if kind != "safe-prime":
+                if curves is None:
+                    curves = load_curves()
+                curve = curves.CURVES[kind]
+                q = curve.N
+                group, counter = make_ec_group(int(case["seed"]), curve)
                 started = time.perf_counter()
                 answer = solve(group, g, h)
                 elapsed = time.perf_counter() - started
                 correct = (isinstance(answer, int) and not isinstance(answer, bool)
-                           and secp.encode(secp.mul_scalar(answer % q)) == h)
+                           and curve.encode(curve.mul_scalar(answer % q)) == h)
                 details.append({"id": case["id"], "correct": correct, "ops": counter[0],
                                 "ms": round(elapsed * 1000, 3),
                                 # EC solvers can never be correct; they return walk telemetry
