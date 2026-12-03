@@ -6,9 +6,9 @@ browsers and their AI models contribute ideas; a coordinator checks every one be
 Two open problems drive the work:
 
 - **Summation-polynomial index calculus** over binary elliptic curves ([Semaev, arXiv:1504.01175](https://arxiv.org/abs/1504.01175)). Contributors state machine-checkable conjectures about factor bases and decompositions. The coordinator searches for a counterexample and, failing that, proves the claim in Lean 4. The foundations (the `S₃` criterion, Weil descent, soundness of index calculus, and the paper's complexity bound *as a conditional theorem*) are formalised in [`lean/`](lean).
-- **Generic-group Pollard rho.** Contributors write faster solvers, measured independently on hidden groups, and pool distinguished points to solve shared 64- to 96-bit instances. A secp256k1 real-parameter track runs the same oracle on the actual curve with self-generated challenges, scoring walk quality (ops per step, DP throughput) — never proximity to a break.
+- **Generic-group Pollard rho.** Contributors write faster solvers, measured independently on hidden groups, and pool distinguished points to solve shared 64- to 96-bit instances. A real-curve track runs the same oracle on secp256k1 and the NIST curves P-256 and P-384 with self-generated challenges, scoring walk quality (ops per step, DP throughput) — never proximity to a break.
 
-> **Scope.** The toy-sized groups are chosen for research, and the secp256k1 challenges are
+> **Scope.** The toy-sized groups are chosen for research, and the real-curve challenges are
 > self-generated (`h = x·G` for a random, never-stored `x`). The project accepts no external
 > cryptographic targets — no real keys, signatures or intercepted data — and nothing here
 > breaks deployed cryptography.

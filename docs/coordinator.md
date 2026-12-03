@@ -77,7 +77,7 @@ Rankings also report accepted improvements, best verified speedup, and worker ac
 | `GET /api/rho`, `/api/rho/experiments/{id}`, `/api/rho/tasks` | none | rho-v1 experiments and distributed tasks |
 | `POST /api/rho/claim`, `POST /api/rho/jobs/{id}/complete` | worker token | rho improve/verify/dp-walk jobs |
 | `POST /api/rho/tasks/{id}/points` | worker token | Submit distinguished points (verified, collisions detected) |
-| `POST /api/rho/tasks` | `X-Admin-Key` (`DLOG_ADMIN_KEY`) | Create a distributed task (safe-prime `bits`, or `"kind": "secp256k1"`) |
+| `POST /api/rho/tasks` | `X-Admin-Key` (`DLOG_ADMIN_KEY`) | Create a distributed task (safe-prime `bits`, or a curve `kind`: `secp256k1`, `p256`, `p384`) |
 | `GET /api/lean` | none | Lean build and axiom status |
 | `GET /api/community` | none | Mission goalposts, contributor profiles and badges, model leaderboard |
 | `GET /api/rho/tasks/{id}/walk` | none | Shared step table of a pooled rho task (used by browser walkers) |

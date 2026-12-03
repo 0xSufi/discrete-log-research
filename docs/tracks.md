@@ -137,36 +137,41 @@ Nothing found here bears on the disputed `d_F4 ≤ 4` hypothesis.
 - A 30-trial calibration of the same walker on 40-bit groups gives mean 0.90 ± 0.18 × `√(πq/2)`, minimum 0.11.
 - The 64-bit task was solved by two workers pooling 115,158 distinguished points: 1.90×10⁹ walk steps, 0.61× expected. The coordinator checked `pow(g, x, p) == h`.
 
-### secp256k1 real-parameter track
+### Real-curve track (secp256k1, P-256, P-384)
 
-`dlog_rho/secp256k1.py` adds the secp256k1 group (order `N`, generator `G`) as a first-class
-oracle kind for the same sandboxed evaluator. Cases carry `"kind": "secp256k1"`; elements are
-points encoded as integers `2x + parity` (infinity encodes as `0`), so r-adding walk solvers —
-`x & mask`, `x % R`, distinguished-point tests — run unchanged. `mul` is a point addition,
-`pow` is double-and-add charged as square-and-multiply, and `inv` (negation) costs 1.
+`dlog_rho/curves.py` registers real curve groups (order `N`, generator `G`) as first-class
+oracle kinds for the same sandboxed evaluator: secp256k1 and the NIST curves P-256 and P-384
+(SEC names secp256r1/secp384r1 and NIST names nistp256/nistp384 resolve as aliases). Cases
+carry the curve key as `"kind"`; elements are points encoded as integers `2x + parity`
+(infinity encodes as `0`), so r-adding walk solvers — `x & mask`, `x % R`, distinguished-point
+tests — run unchanged. `mul` is a point addition, `pow` is double-and-add charged as
+square-and-multiply, and `inv` (negation) costs 1. Every registered curve is tested against
+its defining identities with a raw double-and-add ladder, so a mistyped group order cannot
+pass.
 
 Challenges are self-generated (`h = x·G` for a random, never-stored `x`); no external keys or
-signatures are ever targets. A full solve is ~2^128.3 group operations (`expected_steps()`), so
-`all_correct` is never the metric here. The track measures algorithmic improvement: ops per
-walk step, walk-table setup cost, and distinguished-point throughput, all counted by the same
-oracle. The scoreboard framing is "fraction of expected steps", which measures walk quality,
-not proximity to a break.
+signatures are ever targets. A full solve is ~2^128.3 group operations on the 256-bit curves
+(~2^192.3 on P-384; see `expected_steps()`), so `all_correct` is never the metric here. The
+track measures algorithmic improvement: ops per walk step, walk-table setup cost, and
+distinguished-point throughput, all counted by the same oracle. The scoreboard framing is
+"fraction of expected steps", which measures walk quality, not proximity to a break.
 
-Local walk benchmarks: `scripts/ec_walk_benchmark.py SOLVER...` runs walk solvers (packaged
-`ec_baseline` or a file) on deterministic challenges with a fixed step budget and reports mean
-ops with 95% CIs, ops per step, steps per second and the distinguished-point rate. Solvers
-return `(steps << 32) | dps` as telemetry; a solver claiming more steps than its counted
-oracle ops is rejected.
+Local walk benchmarks: `scripts/ec_walk_benchmark.py --curve p256 SOLVER...` runs walk solvers
+(packaged `ec_baseline` or a file) on deterministic challenges with a fixed step budget and
+reports mean ops with 95% CIs, ops per step, steps per second and the distinguished-point
+rate. Solvers return `(steps << 32) | dps` as telemetry; a solver claiming more steps than its
+counted oracle ops is rejected.
 
-Distributed tasks: `POST /api/rho/tasks` with `{"kind": "secp256k1"}` (admin) opens a pooled
-walk on the real curve (default θ = 2^-16, so a ~6k steps/s Python walker contributes a point
-every ~11 s). Workers walk it with `run_walks_ec`; points are checked cheaply on submission
-(valid encoding, distinguished), a deterministic ~1/32 sample is fully verified, and both
-sides of every collision always are — a forged point can waste walk effort but can never
-forge a solution, since a collision only counts if the candidate logarithm passes
-`encode(x·G) == h`. The dashboard shows these tasks as "secp256k1" with the same
-fraction-of-expected-steps bar and an explicit walk-quality caveat; the in-tab browser walker
-skips them (it only has modular arithmetic, no curve math yet).
+Distributed tasks: `POST /api/rho/tasks` with `{"kind": "secp256k1"}` (or `p256`, `p384`; admin)
+opens a pooled walk on the real curve (default θ = 2^-16, so a ~6k steps/s Python walker
+contributes a point every ~11 s). Workers walk it with `run_walks_ec`; points are checked
+cheaply on submission (valid encoding, distinguished), a deterministic ~1/32 sample is fully
+verified, and both sides of every collision always are — a forged point can waste walk effort
+but can never forge a solution, since a collision only counts if the candidate logarithm
+passes `encode(x·G) == h`. The dashboard labels these tasks with the curve's display name and
+shows the same fraction-of-expected-steps bar with an explicit walk-quality caveat; the in-tab
+browser walker skips them (it only has modular arithmetic, no curve math yet). The admin panel
+creates them from the "Rho puzzles" kind selector.
 
 ## Reproducing
 
