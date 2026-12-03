@@ -929,7 +929,7 @@
       state.adminSettingsStale = false;
     }
     const tasks = ((state.dash.rho || {}).tasks || []).filter((t) => t.status === "open");
-    $("admin-tasks").replaceChildren(...(tasks.length ? tasks.map((t) => h("div", { class: "admin-row" }, h("span", {}, h("b", {}, `#${t.id} · ${t.bits}-bit`), h("span", { class: "muted small" }, ` · ${int(t.points_count)} points from ${int(t.contributors_count || 0)} contributors`)),
+    $("admin-tasks").replaceChildren(...(tasks.length ? tasks.map((t) => h("div", { class: "admin-row" }, h("span", {}, h("b", {}, `#${t.id} · ${taskName(t)}`), h("span", { class: "muted small" }, ` · ${int(t.points_count)} points from ${int(t.contributors_count || 0)} contributors`)),
       confirmButton("Delete", () => adminApi("DELETE", `/api/admin/tasks/${t.id}`)))) : [h("p", { class: "muted small" }, "No open puzzle.")]));
     $("admin-people-count").textContent = `${people.length} contributors`;
     const tbody = $("admin-people").tBodies[0];
@@ -977,8 +977,13 @@
       await loadAdmin(); renderAdmin(); refresh();
     });
     $("admin-task-create").addEventListener("click", async () => {
-      try { const t = await adminApi("POST", "/api/rho/tasks", { bits: Number($("admin-task-bits").value) }); toast(`Opened puzzle #${t.id}`); } catch (error) { toast(error.message); }
+      const kind = $("admin-task-kind").value;
+      const body = kind === "secp256k1" ? { kind } : { bits: Number($("admin-task-bits").value) };
+      try { const t = await adminApi("POST", "/api/rho/tasks", body); toast(`Opened ${taskName(t)} puzzle #${t.id}`); } catch (error) { toast(error.message); }
       await refresh(); await loadAdmin(); renderAdmin();
+    });
+    $("admin-task-kind").addEventListener("change", () => {
+      $("admin-task-bits").disabled = $("admin-task-kind").value === "secp256k1";
     });
     $("admin-conj-delete").addEventListener("click", async () => {
       const id = Number($("admin-conj-id").value);
