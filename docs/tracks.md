@@ -152,6 +152,22 @@ walk step, walk-table setup cost, and distinguished-point throughput, all counte
 oracle. The scoreboard framing is "fraction of expected steps", which measures walk quality,
 not proximity to a break.
 
+Local walk benchmarks: `scripts/ec_walk_benchmark.py SOLVER...` runs walk solvers (packaged
+`ec_baseline` or a file) on deterministic challenges with a fixed step budget and reports mean
+ops with 95% CIs, ops per step, steps per second and the distinguished-point rate. Solvers
+return `(steps << 32) | dps` as telemetry; a solver claiming more steps than its counted
+oracle ops is rejected.
+
+Distributed tasks: `POST /api/rho/tasks` with `{"kind": "secp256k1"}` (admin) opens a pooled
+walk on the real curve (default θ = 2^-16, so a ~6k steps/s Python walker contributes a point
+every ~11 s). Workers walk it with `run_walks_ec`; points are checked cheaply on submission
+(valid encoding, distinguished), a deterministic ~1/32 sample is fully verified, and both
+sides of every collision always are — a forged point can waste walk effort but can never
+forge a solution, since a collision only counts if the candidate logarithm passes
+`encode(x·G) == h`. The dashboard shows these tasks as "secp256k1" with the same
+fraction-of-expected-steps bar and an explicit walk-quality caveat; the in-tab browser walker
+skips them (it only has modular arithmetic, no curve math yet).
+
 ## Reproducing
 
 ```bash
