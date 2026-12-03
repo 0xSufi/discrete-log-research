@@ -1,6 +1,8 @@
+import base64
 import json
 import os
 import time
+from html import escape as html_escape
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -9,7 +11,7 @@ from .version import VersionInfo
 from .admin import AdminError, AdminService
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 
@@ -53,6 +55,27 @@ def create_app(database_path: str | None = None, service: ResearchService | None
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, error: RequestValidationError) -> JSONResponse:
         return JSONResponse(status_code=422, content={"detail": error.errors()})
+
+    # Optional landing page for other hostnames that reach this coordinator (e.g. the bare domain):
+    # DLOG_SPLASH_HOSTS="example.org,www.example.org" and DLOG_PUBLIC_URL="https://app.example.org".
+    # "/" shows a short page about the experiment; any other path redirects to the same path on the app.
+    splash_hosts = {h.strip().lower() for h in os.getenv("DLOG_SPLASH_HOSTS", "").split(",") if h.strip()}
+    public_url = os.getenv("DLOG_PUBLIC_URL", "").rstrip("/")
+
+    @app.middleware("http")
+    async def splash(request: Request, call_next: Any) -> Response:
+        host = request.headers.get("host", "").split(":")[0].lower()
+        if not splash_hosts or host not in splash_hosts or not public_url:
+            return await call_next(request)
+        if request.url.path in ("/", "/index.html"):
+            page = (static_path / "splash.html").read_text()
+            logo = static_path / "logo.png"
+            data = f"data:image/png;base64,{base64.b64encode(logo.read_bytes()).decode()}" if logo.exists() else ""
+            for key, value in (("{{HOST}}", html_escape(host)), ("{{APP_URL}}", html_escape(public_url)), ("{{LOGO}}", data)):
+                page = page.replace(key, value)
+            return Response(page, media_type="text/html", headers={"Cache-Control": "public, max-age=300"})
+        query = f"?{request.url.query}" if request.url.query else ""
+        return RedirectResponse(f"{public_url}{request.url.path}{query}", status_code=301)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Any) -> Response:

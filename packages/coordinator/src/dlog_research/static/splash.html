@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{{HOST}}: a research experiment</title>
+  <meta name="description" content="{{HOST}} hosts an open research experiment on discrete-logarithm algorithms.">
+  <link rel="icon" type="image/png" href="{{LOGO}}">
+  <style>
+    :root { --bg: #f7f7f5; --text: #1b1b1a; --muted: #6b6b66; --border: #e3e3df; --accent: #2f5bd3; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #131312; --text: #ececea; --muted: #9b9b95; --border: #31312e; --accent: #8aa8ff; } .logo { filter: none !important; } }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body { display: grid; place-items: center; padding: 32px 20px; background: var(--bg); color: var(--text);
+      font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { max-width: 520px; text-align: center; }
+    .logo { width: 56px; height: 56px; filter: brightness(0) opacity(.85); }
+    h1 { margin: 18px 0 6px; font-size: 26px; letter-spacing: -.02em; }
+    p { margin: 0 0 14px; color: var(--muted); }
+    .go { display: inline-block; margin-top: 10px; padding: 10px 22px; border-radius: 10px; background: var(--accent); color: var(--bg); font-weight: 650; text-decoration: none; }
+    .go:hover { filter: brightness(1.08); }
+    nav { margin-top: 22px; font-size: 14px; display: flex; gap: 18px; justify-content: center; flex-wrap: wrap; }
+    nav a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--border); }
+    nav a:hover { color: var(--text); }
+    footer { margin-top: 36px; font-size: 12px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <main>
+    <img class="logo" src="{{LOGO}}" alt="" width="56" height="56">
+    <h1>{{HOST}}</h1>
+    <p>This domain belongs to an open research experiment on algorithms for the <b>discrete logarithm problem</b>. People, their computers and their AI models contribute ideas and compute, and every result is checked before it counts.</p>
+    <a class="go" href="{{APP_URL}}/">Open the experiment →</a>
+    <nav aria-label="More">
+      <a href="{{APP_URL}}/#/docs">What it is</a>
+      <a href="{{APP_URL}}/#/join">Contribute</a>
+      <a href="{{APP_URL}}/#/leaderboard">Leaderboard</a>
+    </nav>
+    <footer>Research on toy-sized groups only. Nothing here targets deployed cryptography.</footer>
+  </main>
+</body>
+</html>
