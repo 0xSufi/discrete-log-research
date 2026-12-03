@@ -1404,15 +1404,25 @@
   const bmModels = () => (bm.gpu === false ? CPU_MODELS : BROWSER_MODELS);
   const bmModel = () => { const list = bmModels(); return list.find((m) => m.id === localStorage.getItem("dlog.llm.model")) || list[list === CPU_MODELS ? 0 : 1]; };
   function bmState(text, tone) { const n = $("llm-state"); n.textContent = text; n.title = text; n.className = `badge b-${tone || "neutral"}`; }
+  // The rho walker and the in-tab model both want this device's GPU, so only one runs at a time:
+  // whichever is active disables the other's start controls and says why.
+  const llmActive = () => bm.running || bm.busy;
+  function syncExclusive() {
+    const walking = walker.running, modelling = llmActive();
+    $("llm-toggle").disabled = (bm.busy && !bm.running) || (walking && !bm.running);
+    $("walk-toggle").disabled = modelling && !walking;
+    $("llm-lock").hidden = !walking || bm.running;
+    $("walk-lock").hidden = !modelling || walking;
+  }
   function bmButton() {
     setLabel($("llm-toggle"), LLM_LABELS, bm.running ? "Stop" : bm.busy ? "Loading…" : bm.loadedId === bmModel().id ? "Start" : "Download and start");
-    $("llm-toggle").disabled = bm.busy && !bm.running;
+    syncExclusive();
   }
   function renderBrowserModels() {
     const chosen = bmModel();
     $("llm-cpu-note").hidden = bm.gpu !== false;
     $("llm-models").replaceChildren(...bmModels().map((m) => h("button", { type: "button", role: "radio", class: "llm-model", "aria-checked": String(m.id === chosen.id),
-      disabled: bm.running || bm.busy ? "" : null, onclick: () => { localStorage.setItem("dlog.llm.model", m.id); renderBrowserModels(); bmButton(); } },
+      disabled: bm.running || bm.busy || walker.running ? "" : null, onclick: () => { localStorage.setItem("dlog.llm.model", m.id); renderBrowserModels(); bmButton(); } },
       h("b", {}, m.name), h("span", { class: "size-pill" }, m.params), h("span", { class: "llm-mem" }, m.cpu ? `${m.size} GB download · CPU` : `~${m.gpu} GB GPU memory`), h("span", { class: "muted small" }, m.note))));
   }
   // Lite: searchable model list; sizes are the published parameter counts (total-Aactive for MoE)
@@ -1586,6 +1596,7 @@
     bmState(bm.engine ? "loaded" : "idle", "neutral");
   }
   async function bmStart() {
+    if (walker.running) { toast("Stop the rho walk first: it and the model share this device's GPU."); return; }
     const model = bmModel();
     await ensureIdentity();
     if (bm.loadedId !== model.id && model.cpu) {
@@ -1657,8 +1668,10 @@
 
   const WALK_LABELS = ["Start contributing", "Stop"];
   function startWalking() {
+    if (llmActive()) { toast("Stop the AI model first: it and the walk share this device's GPU."); return; }
     walker.running = true;
     setLabel($("walk-toggle"), WALK_LABELS, "Stop");
+    renderBrowserModels(); bmButton();
     setWalkState("starting", "accent");
     walkLoop().catch((error) => {
       $("walk-message").textContent = error.message;
@@ -1673,6 +1686,7 @@
     walker.ahead = null; // its worker is gone, so it would never resolve
     setLabel($("walk-toggle"), WALK_LABELS, "Start contributing");
     if (resetState) setWalkState("stopped", "neutral");
+    renderBrowserModels(); bmButton();
   }
 
   const EXAMPLES = {

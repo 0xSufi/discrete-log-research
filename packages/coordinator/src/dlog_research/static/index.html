@@ -320,6 +320,7 @@
         <div class="llm-models" id="llm-models" role="radiogroup" aria-label="Model to run"></div>
         <div class="llm-controls">
           <button type="button" class="btn" id="llm-toggle">Download and start</button>
+          <p class="lock-note small" id="llm-lock" hidden>Paused while this device walks a rho task: both need its GPU (or CPU). Stop the walk below to run a model.</p>
           <div class="llm-progress" id="llm-progress" hidden><div class="bar"><span id="llm-bar" style="width:0%"></span></div><span class="small muted" id="llm-progress-text"></span></div>
           <p class="small muted" id="llm-note">The model is downloaded once from Hugging Face and cached by your browser. It stops when you close this page.</p>
         </div>
@@ -354,6 +355,7 @@
           <p class="small" id="walk-message"></p>
           <div class="walk-controls">
             <button type="button" class="btn" id="walk-toggle">Start contributing</button>
+            <p class="lock-note small" id="walk-lock" hidden>Unavailable while the AI model above runs on this device: both need its GPU (or CPU). Stop the model to walk.</p>
             <div class="power" id="power">
               <div class="knob" id="power-knob" role="slider" tabindex="0" aria-label="Power" aria-valuemin="5" aria-valuemax="100" aria-valuenow="25" aria-valuetext="25%, Eco">
                 <svg viewBox="0 0 120 120" aria-hidden="true">
