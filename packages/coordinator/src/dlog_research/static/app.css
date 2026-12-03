@@ -472,3 +472,11 @@ a.task:hover { background: var(--surface-2); }
 .power-flow { --flow-x: 0px; --flow-strength: .5; height: 6px; border-radius: 999px; background: var(--border); overflow: hidden; position: relative; }
 .power-flow span { position: absolute; inset: 0; opacity: var(--flow-strength); background: repeating-linear-gradient(90deg, transparent 0 10px, var(--accent) 10px 18px, #8b5cf6 18px 22px, transparent 22px 32px); background-position: var(--flow-x) 0; }
 .power-hint { font-size: 12px; color: var(--muted); }
+
+/* buttons whose label changes keep a fixed size (see setLabel in app.js) */
+.fixed-label { display: inline-grid; justify-items: center; align-items: center; }
+.fixed-label > .lbl { grid-area: 1 / 1; visibility: hidden; white-space: nowrap; }
+.fixed-label > .lbl.on { visibility: visible; }
+.power-presets { display: grid; grid-template-columns: repeat(3, 72px); }
+.power-presets button { width: 100%; text-align: center; }
+.power-speed b.empty { background: none; color: var(--muted); -webkit-text-fill-color: var(--muted); }

@@ -592,11 +592,23 @@
       $("admin-login-error").textContent = error.message;
     }
   }
+  // A button whose label changes keeps one size: every label sits in the same grid cell and only
+  // the current one is visible, so the button is always as wide as its longest label.
+  function setLabel(button, labels, active) {
+    if (button.dataset.labels !== labels.join("\u0001")) {
+      button.dataset.labels = labels.join("\u0001");
+      button.classList.add("fixed-label");
+      button.replaceChildren(...labels.map((text) => h("span", { class: "lbl" }, text)));
+    }
+    labels.forEach((text, i) => button.children[i].classList.toggle("on", text === active));
+  }
   function confirmButton(label, action, danger = true) {
-    const button = h("button", { type: "button", class: `chip${danger ? " danger" : ""}` }, label);
+    const button = h("button", { type: "button", class: `chip${danger ? " danger" : ""}` });
+    const labels = [label, `Confirm ${label.toLowerCase()}?`];
+    setLabel(button, labels, label);
     let armed = false;
     button.addEventListener("click", async () => {
-      if (!armed) { armed = true; button.textContent = `Confirm ${label.toLowerCase()}?`; setTimeout(() => { armed = false; button.textContent = label; }, 4000); return; }
+      if (!armed) { armed = true; setLabel(button, labels, labels[1]); setTimeout(() => { armed = false; setLabel(button, labels, label); }, 4000); return; }
       button.disabled = true;
       try { await action(); toast(`${label}: done`); } catch (error) { toast(error.message); }
       await loadAdmin(); renderAdmin();
@@ -1032,6 +1044,7 @@
       $("knob-pointer").setAttribute("transform", `rotate(${angleOf(shown).toFixed(2)} 60 60)`);
       $("power-value").textContent = `${Math.round(shown)}%`;
       $("power-speed").textContent = goal ? int(speedShown) : "—";
+      $("power-speed").classList.toggle("empty", !goal);
       $("power-hint").textContent = !walker.busyRate ? "Start to measure this device"
         : `${walker.running ? "average while walking" : "expected average"} · ${walker.engine === "webgpu" ? "GPU" : "CPU"} at ${value}%`;
       const flow = $("power-flow");
@@ -1069,9 +1082,10 @@
     return { init, duty: () => value / 100, kick };
   })();
 
+  const WALK_LABELS = ["Start contributing", "Stop"];
   function startWalking() {
     walker.running = true;
-    $("walk-toggle").textContent = "Stop";
+    setLabel($("walk-toggle"), WALK_LABELS, "Stop");
     setWalkState("starting", "accent");
     walkLoop().catch((error) => {
       $("walk-message").textContent = error.message;
@@ -1083,7 +1097,7 @@
     walker.running = false;
     clearTimeout(walker.rest);
     if (walker.worker) { walker.worker.terminate(); walker.worker = null; }
-    $("walk-toggle").textContent = "Start contributing";
+    setLabel($("walk-toggle"), WALK_LABELS, "Start contributing");
     if (resetState) setWalkState("stopped", "neutral");
   }
 
@@ -1212,6 +1226,7 @@
     $("device-summary").textContent = describeDevice(deviceInfo());
     $("share-device").addEventListener("change", reportDevice);
     power.init();
+    setLabel($("walk-toggle"), WALK_LABELS, "Start contributing");
     $("welcome-close").addEventListener("click", dismissWelcome);
     $("welcome-later").addEventListener("click", dismissWelcome);
     $("walk-toggle").addEventListener("click", () => { if (walker.running) stopWalking(); else startWalking(); });
