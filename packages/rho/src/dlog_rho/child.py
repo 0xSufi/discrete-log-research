@@ -167,14 +167,19 @@ def main() -> None:
                 elapsed = time.perf_counter() - started
                 correct = (isinstance(answer, int) and not isinstance(answer, bool)
                            and secp.encode(secp.mul_scalar(answer % q)) == h)
-            else:
-                p, q = int(case["p"]), int(case["q"])
-                group, counter = make_group(p, q, int(case["seed"]))
-                started = time.perf_counter()
-                answer = solve(group, g, h)
-                elapsed = time.perf_counter() - started
-                correct = (isinstance(answer, int) and not isinstance(answer, bool)
-                           and pow(g, answer % q, p) == h)
+                details.append({"id": case["id"], "correct": correct, "ops": counter[0],
+                                "ms": round(elapsed * 1000, 3),
+                                # EC solvers can never be correct; they return walk telemetry
+                                # (e.g. (steps << 32) | distinguished_points) as the answer.
+                                "answer": str(answer) if isinstance(answer, int) and answer.bit_length() < 4096 else None})
+                continue
+            p, q = int(case["p"]), int(case["q"])
+            group, counter = make_group(p, q, int(case["seed"]))
+            started = time.perf_counter()
+            answer = solve(group, g, h)
+            elapsed = time.perf_counter() - started
+            correct = (isinstance(answer, int) and not isinstance(answer, bool)
+                       and pow(g, answer % q, p) == h)
             details.append({"id": case["id"], "correct": correct, "ops": counter[0],
                             "ms": round(elapsed * 1000, 3)})
     correct = sum(item["correct"] for item in details)

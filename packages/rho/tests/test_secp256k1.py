@@ -84,3 +84,26 @@ def test_r_adding_walk_steps_on_ec_oracle():
     result = run_generic(solver, [case], sandbox=False, timeout=60)
     assert result["all_correct"], result
     assert result["cases"][0]["ops"] == 4 + 5  # 4 additions + pow_cost(13) = 3 doublings + 2 adds
+
+
+def test_ec_baseline_walks_fixed_budget_and_reports_telemetry():
+    from importlib.resources import files
+
+    source = files("dlog_rho.solvers").joinpath("ec_baseline.py").read_text()
+    source = source.replace("STEP_TARGET = 20000", "STEP_TARGET = 1500")
+    cases = ec.make_cases("bench-unit", targets=1)
+    result = run_generic(source, cases, sandbox=False, timeout=300)
+    assert result["ok"], result
+    assert not result["all_correct"]  # a 256-bit solve is never the metric
+    case = result["cases"][0]
+    steps, dps = int(case["answer"]) >> 32, int(case["answer"]) & 0xFFFFFFFF
+    assert steps == 1500
+    assert dps > 0
+    assert case["ops"] >= steps  # every walk step is at least one oracle operation
+
+
+def test_ec_baseline_passes_policy():
+    from importlib.resources import files
+
+    from dlog_rho.policy import check_generic_source
+    assert not check_generic_source(files("dlog_rho.solvers").joinpath("ec_baseline.py").read_text())
