@@ -1,0 +1,25 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install every package
+        run: |
+          pip install -e packages/common -e packages/algebra -e packages/discovery \
+                      -e packages/rho -e packages/coordinator -e packages/worker pytest
+      - name: Test (Lean-dependent tests are skipped)
+        run: pytest -q
+      - name: Web interface parses
+        run: node -e "new Function(require('fs').readFileSync('packages/coordinator/src/dlog_research/static/app.js','utf8'))"
