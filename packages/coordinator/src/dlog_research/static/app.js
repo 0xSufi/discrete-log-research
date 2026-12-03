@@ -131,15 +131,37 @@
     return { view: view || "overview", id, query: new URLSearchParams(query || "") };
   }
   const currentView = () => route().view;
+  // docs: table of contents, deep links (#/docs/<section>) and the current section highlighted
+  let docsReady = false;
+  function initDocs() {
+    if (docsReady) return;
+    docsReady = true;
+    const body = $("docs-body");
+    for (const node of document.querySelectorAll(".docs-origin")) node.textContent = `${location.origin}${node.textContent}`;
+    for (const node of document.querySelectorAll(".docs-origin-text")) node.textContent = location.origin;
+    const sections = [...body.querySelectorAll(":scope > section")];
+    $("docs-toc").replaceChildren(...sections.map((s) => h("li", {}, h("a", { href: `#/docs/${s.id.replace(/^doc-/, "")}`, "data-doc": s.id }, s.querySelector("h2").textContent))));
+    const spy = new IntersectionObserver((entries) => {
+      for (const e of entries) if (e.isIntersecting) for (const a of document.querySelectorAll("[data-doc]")) a.classList.toggle("on", a.dataset.doc === e.target.id);
+    }, { rootMargin: "-80px 0px -70% 0px" });
+    sections.forEach((s) => spy.observe(s));
+  }
+  function showDoc(id) {
+    initDocs();
+    const target = id ? document.getElementById(`doc-${id}`) : null;
+    requestAnimationFrame(() => (target ? target.scrollIntoView({ behavior: "smooth", block: "start" }) : window.scrollTo({ top: 0 })));
+  }
+
   function applyRoute() {
     const { view, id, query } = route();
-    const known = ["overview", "conjectures", "rho", "solver", "proofs", "leaderboard", "join", "admin"];
+    const known = ["overview", "conjectures", "rho", "solver", "proofs", "leaderboard", "join", "docs", "admin"];
     const active = known.includes(view) ? view : "overview";
     for (const section of document.querySelectorAll("[data-view]")) section.hidden = section.dataset.view !== active;
     for (const link of document.querySelectorAll("[data-tab]")) {
       if (link.dataset.tab === active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
     }
     if (active === "conjectures" && query.get("status")) state.filters.conj = query.get("status");
+    if (active === "docs") { closeDrawer(false); showDoc(id); return; }
     if (id) openDetail(active, id); else closeDrawer(false);
     if ((active === "proofs" && !state.lean) || (active === "conjectures")) refresh();
     else render();
