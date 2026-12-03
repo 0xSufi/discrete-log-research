@@ -7,7 +7,7 @@ from typing import Any
 
 from dlog_discovery.pipeline import MAX_LLM_PROOF_ATTEMPTS, brief, prove, run_conjecture
 from dlog_discovery.schema import ConjectureError, extract_json, validate
-from dlog_rho.distributed import run_walks
+from dlog_rho.distributed import run_walks, run_walks_ec
 from dlog_rho.policy import check_generic_source
 from dlog_rho.runner import compare_generic
 
@@ -85,7 +85,10 @@ def process_rho(job: dict[str, Any], agent: RhoAgent | None, *, sandbox: bool, c
     payload = job["payload"]
     if job["kind"] == "dp-walk":
         task = payload["task"]
-        points, steps = run_walks(task, seconds=dp_seconds)
+        if task.get("kind") == "secp256k1":
+            points, steps = run_walks_ec(task, seconds=dp_seconds)
+        else:
+            points, steps = run_walks(task, seconds=dp_seconds)
         return {"dp": client.submit_points(task["id"], points, steps), "points": len(points), "steps": steps}
     if job["kind"] == "rho-verify":
         metrics, raw = compare_generic(payload["parent_source"], payload["candidate_source"], payload["hidden_cases"],
