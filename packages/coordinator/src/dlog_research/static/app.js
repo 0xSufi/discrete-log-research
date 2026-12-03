@@ -260,17 +260,34 @@
     $("meter-tok-sub").textContent = p.models_live ? `${int(p.models_live)} model${p.models_live === 1 ? "" : "s"} reporting · measured by their workers` : "No model reporting its speed";
     sparkline($("meter-steps"), p.history.map((s) => s.steps_per_s));
     sparkline($("meter-tok"), p.history.map((s) => s.tokens_per_s));
+    renderPool(p);
+  }
+  function renderPool(p) {
     const pool = p.pool;
     const total = pool.reduce((n, g) => n + g.devices, 0);
-    $("pool-total").textContent = total ? `${int(total)} device${total === 1 ? "" : "s"} active in the last ${p.pool_window_days} days` : "";
-    const bar = $("pool-bar");
-    bar.setAttribute("aria-label", total ? pool.filter((g) => g.devices).map((g) => `${g.label}: ${g.devices}`).join(", ") : "No devices yet");
-    bar.replaceChildren(...(total ? pool.map((g, i) => g.devices ? h("div", { class: `pool-seg s${i + 1}`, style: `flex-grow:${g.devices}`, title: `${g.label}: ${int(g.devices)} (${int(g.live)} live now)` },
-      g.devices / total >= 0.12 ? h("span", {}, `${Math.round((100 * g.devices) / total)}%`) : null) : null)
-      : [h("div", { class: "pool-empty" }, "No hardware has joined yet")]));
-    $("pool-legend").replaceChildren(...pool.map((g, i) => h("li", { class: g.devices ? "" : "zero" },
-      h("span", { class: `sw s${i + 1}` }), h("span", { class: "pl-name" }, g.label),
-      h("b", {}, int(g.devices)), g.live ? h("span", { class: "pl-live" }, `${int(g.live)} live`) : null)));
+    $("pool-count").textContent = int(total);
+    $("pool-total").textContent = `active in the last ${p.pool_window_days} days`;
+    const svg = $("pool-donut");
+    svg.setAttribute("aria-label", total ? pool.map((g) => `${g.label}: ${g.devices}`).join(", ") : "No devices yet");
+    const R = 48, C = 2 * Math.PI * R, gap = pool.length > 1 ? 2.5 : 0;
+    const svgEl = (tag, attrs) => { const el = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); return el; };
+    const ring = [svgEl("circle", { class: "donut-track", cx: 60, cy: 60, r: R })];
+    let at = 0;
+    const slot = (g, i) => (g.label === "CPU only" ? "s6" : `s${i + 1}`); // CPU only is always the grey slot
+    pool.forEach((g, i) => {
+      const len = total ? (g.devices / total) * C : 0;
+      const arc = svgEl("circle", { class: `donut-seg ${slot(g, i)}`, cx: 60, cy: 60, r: R, "stroke-dasharray": `${Math.max(0.5, len - gap)} ${C}`,
+        "stroke-dashoffset": -at, transform: "rotate(-90 60 60)" });
+      arc.appendChild(svgEl("title", {})).textContent = `${g.label}: ${int(g.devices)} (${int(g.live)} live now)`;
+      ring.push(arc);
+      at += len;
+    });
+    svg.replaceChildren(...ring);
+    $("pool-legend").replaceChildren(...(pool.length ? pool.map((g, i) => h("li", { title: g.includes ? g.includes.join(", ") : "" },
+      h("span", { class: `sw ${g.label === "CPU only" ? "s6" : `s${i + 1}`}` }), h("span", { class: "pl-name" }, g.label),
+      h("span", { class: "pl-pct" }, pctText((100 * g.devices) / total)), h("b", {}, int(g.devices)),
+      g.live ? h("span", { class: "pl-live" }, `${int(g.live)} live`) : h("span", { class: "pl-live off" }, "")))
+      : [h("li", { class: "muted" }, "No hardware has joined yet")]));
   }
 
   // theme: system / light / dark, remembered per browser -----------------------------------------
@@ -949,6 +966,7 @@
       const ext = gl && gl.getExtension("WEBGL_debug_renderer_info");
       if (ext) info.gpu = cleanGpu(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL));
     } catch { /* no WebGL */ }
+    if (walker.arch) info.arch = walker.arch.slice(0, 60);
     if (walker.rate) { info.steps_per_s = walker.rate; info.engine = walker.engine; }
     return info;
   }
@@ -966,6 +984,7 @@
   function setWalkState(text, tone) {
     const node = $("walk-state");
     node.textContent = text;
+    node.title = text;
     node.className = `badge b-${tone || "neutral"}`;
   }
   function runOnce(task, walk, seconds) {
@@ -997,6 +1016,7 @@
       if (!adapter) return { ok: false, reason: "the browser gave this page no GPU (hardware acceleration may be off, or the GPU is blocklisted)" };
       const info = adapter.info || {};
       const name = [info.vendor, info.architecture].filter(Boolean).map((x) => x[0].toUpperCase() + x.slice(1)).join(" ") || "WebGPU";
+      walker.arch = [info.vendor, info.architecture].filter(Boolean).join(" ") || null;
       if (info.isFallbackAdapter || /swiftshader|llvmpipe|software/i.test(`${info.vendor} ${info.description}`))
         return { ok: false, reason: `only a software GPU is available (${name}), which is slower than the CPU walker` };
       return { ok: true, name };
@@ -1156,6 +1176,197 @@
     return { init, duty: () => value / 100, kick };
   })();
 
+  // in-browser language model: WebLLM on WebGPU, run in a module worker ----------------------------
+  const WEBLLM = "/static/vendor/web-llm/0.2.89/index.js";
+  const BROWSER_MODELS = [
+    { id: "Qwen3.5-0.8B-q4f16_1-MLC", name: "Qwen3.5-0.8B", params: "0.8B", gpu: 1.6, note: "Fastest, weakest" },
+    { id: "Qwen3.5-2B-q4f16_1-MLC", name: "Qwen3.5-2B", params: "2B", gpu: 2.2, note: "Recommended" },
+    { id: "Qwen3.5-4B-q4f16_1-MLC", name: "Qwen3.5-4B", params: "4B", gpu: 3.9, note: "Smarter; a recent GPU" },
+    { id: "Qwen3.5-9B-q4f16_1-MLC", name: "Qwen3.5-9B", params: "9B", gpu: 6.4, note: "Best; 8 GB+ GPU memory" },
+  ];
+  const LLM_LABELS = ["Download and start", "Start", "Loading…", "Stop"];
+  const QUANTITIES = [
+    ["decomp2_count", "the number of targets x in F_{2^n} that decompose as P1 ± P2 ± X = 0 with x1, x2 in V (t = 2)"],
+    ["fb_size", "|V|, the number of factor-base elements"],
+    ["decomp3_count", "the number of targets reachable by a chained t = 3 decomposition over V"],
+  ];
+  const FACTOR_BASES = [
+    [{ kind: "lowdeg", k: 3 }, "V = span{1, a, a^2} (the paper's low-degree base, k = 3)"],
+    [{ kind: "lowdeg", k: 4 }, "V = span{1, a, ..., a^3} (low-degree, k = 4)"],
+    [{ kind: "lowdeg", k: "n//3" }, "V = low-degree span with k = n // 3"],
+    [{ kind: "shifted", k: 3, shift: 1 }, "V = span{a, a^2, a^3} (low-degree shifted by 1, k = 3)"],
+    [{ kind: "shifted", k: 4, shift: 2 }, "V = span{a^2, ..., a^5} (shifted by 2, k = 4)"],
+    [{ kind: "frobenius", k: 3, power: 1 }, "V = {v^2 : v in span{1, a, a^2}} (Frobenius twist, k = 3)"],
+    [{ kind: "random", k: 3 }, "V = a random 3-dimensional subspace (three fixed seeds; a claim must hold for all)"],
+  ];
+  const PROPOSAL_SCHEMA = { type: "object", properties: {
+    title: { type: "string" }, statement: { type: "string" }, relation: { type: "string", enum: ["==", "<=", ">=", "<", ">"] },
+    rhs: { type: "string" }, n_lo: { type: "integer" }, n_hi: { type: "integer" } }, required: ["title", "statement", "relation", "rhs", "n_lo", "n_hi"] };
+  const bm = { engine: null, loadedId: null, running: false, busy: false, tally: { n: 0, falsified: 0, proved: 0, survived: 0, invalid: 0 }, tps: 0, reported: 0 };
+  const bmModel = () => BROWSER_MODELS.find((m) => m.id === (localStorage.getItem("dlog.llm.model") || BROWSER_MODELS[1].id)) || BROWSER_MODELS[1];
+  function bmState(text, tone) { const n = $("llm-state"); n.textContent = text; n.title = text; n.className = `badge b-${tone || "neutral"}`; }
+  function bmButton() {
+    setLabel($("llm-toggle"), LLM_LABELS, bm.running ? "Stop" : bm.busy ? "Loading…" : bm.loadedId === bmModel().id ? "Start" : "Download and start");
+    $("llm-toggle").disabled = bm.busy && !bm.running;
+  }
+  function renderBrowserModels() {
+    const chosen = bmModel();
+    $("llm-models").replaceChildren(...BROWSER_MODELS.map((m) => h("button", { type: "button", role: "radio", class: "llm-model", "aria-checked": String(m.id === chosen.id),
+      disabled: bm.running || bm.busy ? "" : null, onclick: () => { localStorage.setItem("dlog.llm.model", m.id); renderBrowserModels(); bmButton(); } },
+      h("b", {}, m.name), h("span", { class: "size-pill" }, m.params), h("span", { class: "llm-mem" }, `~${m.gpu} GB GPU memory`), h("span", { class: "muted small" }, m.note))));
+  }
+  async function mcpTool(name, args) {
+    const id = await ensureIdentity();
+    const response = await fetch("/mcp", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${id.token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: Date.now(), method: "tools/call", params: { name, arguments: args } }) });
+    const data = await response.json();
+    if (data.error) throw new Error(data.error.message);
+    const text = data.result.content[0].text;
+    let value = text;
+    try { value = JSON.parse(text); } catch { /* plain text */ }
+    if (data.result.isError) { const error = new Error(typeof value === "string" ? value : JSON.stringify(value)); error.retry = /rate limit|busy|limit/i.test(text); throw error; }
+    return value;
+  }
+  const pick = (list) => list[Math.floor(Math.random() * list.length)];
+  async function bmExperiment() {
+    const [quantity, qText] = pick(QUANTITIES);
+    const [fb, fbText] = pick(FACTOR_BASES);
+    const rows = [];
+    for (const n of [8, 9, 10, 11, 12]) {
+      const r = await mcpTool("explore", { quantity, factor_base: fb, n });
+      const values = Object.entries(r).filter(([k]) => k === "value" || k.startsWith("seed")).map(([k, v]) => (k === "value" ? `${v}` : `${k}: ${v}`)).join(", ");
+      rows.push(`n=${n}, k=${r.k}: ${values}`);
+    }
+    return { quantity, qText, fb, fbText, rows };
+  }
+  async function bmPropose(x, avoid) {
+    const user = [
+      "Field F_{2^n} (n = 8..16), curve Y^2 + XY = X^3 + 1.", `Factor base: ${x.fbText}.`, `Quantity: ${x.qText}.`, "", "Exact values:", ...x.rows, "",
+      "Propose ONE precise conjecture about this quantity that should hold for every n in a range within 8..16 (the coordinator checks every n in the range, up to 16, not only those above).",
+      "rhs is an integer expression in n and k using + - * // % ** and pow2(x), ceil_div(a, b), min(a, b), max(a, b).",
+      "Prefer a general pattern (an exact formula or a tight bound) over restating one value.",
+      avoid.length ? `Already refuted, do not repeat: ${avoid.join("; ")}` : "",
+      "Reply with JSON: title, statement, relation (==, <=, >=, <, >), rhs, n_lo, n_hi."].filter((line) => line !== null).join("\n");
+    const stream = $("llm-stream");
+    stream.textContent = "";
+    const started = performance.now();
+    let tokens = 0, text = "", usage = null;
+    const chunks = await bm.engine.chat.completions.create({
+      messages: [{ role: "system", content: "You are a careful mathematician who finds exact patterns in data. Reply with JSON only." }, { role: "user", content: user }],
+      stream: true, stream_options: { include_usage: true }, temperature: 0.8, max_tokens: 320,
+      response_format: { type: "json_object", schema: JSON.stringify(PROPOSAL_SCHEMA) }, extra_body: { enable_thinking: false },
+    });
+    for await (const chunk of chunks) {
+      if (!bm.running) { bm.engine.interruptGenerate(); break; }
+      const delta = chunk.choices && chunk.choices[0] && chunk.choices[0].delta && chunk.choices[0].delta.content;
+      if (delta) { text += delta; tokens++; stream.textContent = text.replace(/<think>\s*(<\/think>)?\s*/g, "").trimStart(); }
+      if (chunk.usage) usage = chunk.usage;
+      const live = tokens / Math.max(0.05, (performance.now() - started) / 1000);
+      if (tokens > 4) { bm.tps = live; $("llm-tps").textContent = tps(live); }
+    }
+    if (usage && usage.extra && usage.extra.decode_tokens_per_s) { bm.tps = usage.extra.decode_tokens_per_s; $("llm-tps").textContent = tps(bm.tps); }
+    if (bm.tps && Date.now() - bm.reported > 15000) {
+      bm.reported = Date.now();
+      authed("/api/workers/profile", { throughput: { tokens_per_s: Math.round(bm.tps * 10) / 10 } }).catch(() => {});
+    }
+    const match = text.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").match(/\{[\s\S]*\}/);
+    if (!match) throw new Error("the model did not return JSON");
+    return JSON.parse(match[0]);
+  }
+  function bmTally(status) {
+    bm.tally.n++;
+    if (bm.tally[status] !== undefined) bm.tally[status]++;
+    for (const [key, id] of [["n", "llm-n"], ["falsified", "llm-refuted"], ["proved", "llm-proved"], ["survived", "llm-survived"], ["invalid", "llm-invalid"]]) $(id).textContent = int(bm.tally[key]);
+  }
+  async function bmLoop() {
+    const avoid = [];
+    while (bm.running) {
+      try {
+        bmState("exploring", "accent");
+        const x = await bmExperiment();
+        $("llm-task").replaceChildren(h("b", {}, x.fbText), h("span", { class: "muted" }, ` · ${x.quantity}`), h("pre", {}, x.rows.join("\n")));
+        bmState("thinking", "accent");
+        const p = await bmPropose(x, avoid.slice(-6));
+        if (!bm.running) break;
+        const lo = Math.min(16, Math.max(8, Number(p.n_lo) || 8)), hi = Math.min(16, Math.max(lo, Number(p.n_hi) || 12));
+        // small models garble the operator ("====", "≤", "=<"): map it onto one the coordinator accepts
+        const op = String(p.relation || "").replace(/\s/g, "").replace(/≤|=</g, "<=").replace(/≥|=>/g, ">=");
+        p.relation = /<=/.test(op) ? "<=" : />=/.test(op) ? ">=" : /^<+$/.test(op) ? "<" : /^>+$/.test(op) ? ">" : "==";
+        const conjecture = { title: String(p.title || "untitled").slice(0, 120), statement: String(p.statement || "").slice(0, 500), quantity: x.quantity,
+          factor_base: x.fb, relation: p.relation, rhs: { expr: String(p.rhs || "") }, n_range: [lo, hi], B: 1 };
+        bmState("checking", "warn");
+        $("llm-verdict").replaceChildren(h("span", { class: "muted" }, "The coordinator is checking the claim…"));
+        let verdict;
+        for (;;) {
+          try { verdict = await mcpTool("submit_conjecture", { conjecture }); break; } catch (error) {
+            if (!error.retry || !bm.running) throw error;
+            bmState("hourly limit", "warn");
+            $("llm-verdict").replaceChildren(h("span", { class: "muted" }, "Hourly limit for hand-checked conjectures reached; retrying in a minute."));
+            await new Promise((resolve) => setTimeout(resolve, 60000));
+          }
+        }
+        bmTally(verdict.status);
+        if (verdict.status === "falsified") avoid.push(conjecture.title);
+        const tone = { proved: "ok", falsified: "info", survived: "warn", invalid: "bad" }[verdict.status] || "neutral";
+        $("llm-verdict").replaceChildren(h("span", {}, badge(verdict.status), " ", h("b", {}, conjecture.title), ` · ${conjecture.relation} ${conjecture.rhs.expr}, n ${lo}–${hi}`,
+          verdict.points ? h("span", { class: "good" }, ` · +${int(verdict.points)} points`) : null, verdict.note ? h("div", { class: "muted small" }, verdict.note) : null));
+        $("llm-log").prepend(h("li", { class: `t-${tone}` }, badge(verdict.status), " ", verdict.id ? h("a", { class: "link", href: `#/conjectures/${verdict.id}` }, conjecture.title) : conjecture.title));
+        while ($("llm-log").children.length > 8) $("llm-log").lastChild.remove();
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+      } catch (error) {
+        if (!bm.running) break;
+        $("llm-verdict").replaceChildren(h("span", { class: "bad" }, `Round skipped: ${error.message}`));
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+      }
+    }
+    bmState(bm.engine ? "loaded" : "idle", "neutral");
+  }
+  async function bmStart() {
+    const model = bmModel();
+    if (walker.engine !== "webgpu" && !(await probeGpu()).ok) { toast("This needs WebGPU with a hardware GPU; see the note in the walker panel."); return; }
+    await ensureIdentity();
+    if (bm.loadedId !== model.id) {
+      bm.busy = true; bmButton(); renderBrowserModels();
+      $("llm-progress").hidden = false;
+      bmState("downloading", "accent");
+      try {
+        // q4f16 builds need the GPU's shader-f16 feature; without it use the q4f32 build of the same model
+        const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+        const modelId = adapter && adapter.features.has("shader-f16") ? model.id : model.id.replace("q4f16_1", "q4f32_1");
+        const lib = await import(WEBLLM);
+        if (bm.engine) { await bm.engine.unload(); bm.engine = null; }
+        const worker = new Worker("/static/llm-worker.js", { type: "module" });
+        bm.engine = await lib.CreateWebWorkerMLCEngine(worker, modelId, { initProgressCallback: (r) => {
+          $("llm-bar").style.width = `${Math.round(100 * (r.progress || 0))}%`;
+          $("llm-progress-text").textContent = r.text ? r.text.replace(/\s+/g, " ").slice(0, 140) : "";
+        } });
+        bm.loadedId = model.id;
+      } catch (error) {
+        bm.busy = false; bmButton(); renderBrowserModels(); bmState("error", "bad");
+        $("llm-progress-text").textContent = `Could not load the model: ${(error && (error.message || String(error))) || "unknown error"}`;
+        return;
+      }
+      bm.busy = false;
+      $("llm-progress").hidden = true;
+    }
+    authed("/api/workers/profile", { llm: model.name, llm_meta: { id: model.name, params: parseFloat(model.params), params_source: "declared",
+      host: { local: true, declared: `browser · WebGPU${walker.adapter ? ` · ${walker.adapter}` : ""}` } } }).catch(() => {});
+    bm.running = true;
+    $("llm-live").hidden = false; $("llm-io").hidden = false;
+    bmButton(); renderBrowserModels();
+    bmLoop().finally(() => { bm.running = false; bmButton(); renderBrowserModels(); });
+  }
+  function bmStop() {
+    bm.running = false;
+    if (bm.engine) bm.engine.interruptGenerate();
+    bmButton(); renderBrowserModels();
+  }
+  function initBrowserModel() {
+    renderBrowserModels();
+    bmButton();
+    $("llm-toggle").addEventListener("click", () => (bm.running ? bmStop() : bmStart().catch((error) => toast(error.message))));
+  }
+
   const WALK_LABELS = ["Start contributing", "Stop"];
   function startWalking() {
     walker.running = true;
@@ -1300,6 +1511,7 @@
     $("device-summary").textContent = describeDevice(deviceInfo());
     $("share-device").addEventListener("change", reportDevice);
     power.init();
+    initBrowserModel();
     setLabel($("walk-toggle"), WALK_LABELS, "Start contributing");
     $("welcome-close").addEventListener("click", dismissWelcome);
     $("welcome-later").addEventListener("click", dismissWelcome);

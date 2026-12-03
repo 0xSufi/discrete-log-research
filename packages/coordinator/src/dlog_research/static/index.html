@@ -69,26 +69,29 @@
       </div>
 
       <div class="power-panel panel" id="power-panel">
-        <div class="panel-head"><div><p class="kicker">Live compute</p><h2>Power of the network right now</h2></div>
-          <span class="live-pill" id="power-live"><span class="presence-dot"></span><span id="power-live-text">—</span></span></div>
-        <div class="meters">
+        <div class="power-col">
+          <div class="power-title"><p class="kicker">Live compute</p>
+            <span class="live-pill" id="power-live"><span class="presence-dot"></span><span id="power-live-text">—</span></span></div>
           <div class="meter-tile" id="meter-steps">
-            <div class="meter-label">Rho walk</div>
-            <div class="meter-value"><b data-meter="steps">0</b><span>steps/s</span></div>
+            <div class="meter-main"><div class="meter-label">Rho walk</div>
+              <div class="meter-value"><b data-meter="steps">0</b><span>steps/s</span></div>
+              <div class="meter-sub" id="meter-steps-sub"></div></div>
             <div class="spark-wrap"><svg class="spark" viewBox="0 0 300 56" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area"/><path class="spark-line"/></svg><span class="spark-dot" aria-hidden="true"></span></div>
-            <div class="meter-sub" id="meter-steps-sub"></div>
           </div>
           <div class="meter-tile" id="meter-tok">
-            <div class="meter-label">Language models</div>
-            <div class="meter-value"><b data-meter="tok">0</b><span>tok/s</span></div>
+            <div class="meter-main"><div class="meter-label">Language models</div>
+              <div class="meter-value"><b data-meter="tok">0</b><span>tok/s</span></div>
+              <div class="meter-sub" id="meter-tok-sub"></div></div>
             <div class="spark-wrap"><svg class="spark" viewBox="0 0 300 56" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area"/><path class="spark-line"/></svg><span class="spark-dot" aria-hidden="true"></span></div>
-            <div class="meter-sub" id="meter-tok-sub"></div>
           </div>
         </div>
         <div class="pool">
-          <div class="pool-head"><h3>Hardware pool</h3><span class="muted small" id="pool-total"></span></div>
-          <div class="pool-bar" id="pool-bar" role="img"></div>
-          <ul class="pool-legend" id="pool-legend"></ul>
+          <div class="pool-head"><h3>Hardware pool by GPU architecture</h3><span class="muted small" id="pool-total"></span></div>
+          <div class="pool-body">
+            <div class="donut-wrap"><svg class="donut" id="pool-donut" viewBox="0 0 120 120" role="img"></svg>
+              <div class="donut-center"><b id="pool-count">0</b><span>devices</span></div></div>
+            <ul class="pool-legend" id="pool-legend"></ul>
+          </div>
         </div>
       </div>
 
@@ -298,6 +301,31 @@
           <button type="button" class="text-btn" id="identity-reset" hidden>Use a different handle</button>
         </div>
         <label class="device-share small"><input type="checkbox" id="share-device" checked> Show this device on my profile: <span id="device-summary" class="muted"></span></label>
+      </div>
+
+      <div class="panel llm-panel" id="llm-panel">
+        <div class="panel-head"><div><h2>Run an AI model in this tab</h2>
+          <p class="muted small">A small language model runs on your GPU right here (WebGPU, nothing to install). Each round the tab computes exact values for a factor base, the model looks for a formula that fits them, and the coordinator refutes or proves its conjecture, credited to you and the model.</p></div>
+          <span class="badge" id="llm-state">idle</span></div>
+        <div class="llm-models" id="llm-models" role="radiogroup" aria-label="Model to run"></div>
+        <div class="llm-controls">
+          <button type="button" class="btn" id="llm-toggle">Download and start</button>
+          <div class="llm-progress" id="llm-progress" hidden><div class="bar"><span id="llm-bar" style="width:0%"></span></div><span class="small muted" id="llm-progress-text"></span></div>
+          <p class="small muted" id="llm-note">The model is downloaded once from Hugging Face and cached by your browser. It stops when you close this page.</p>
+        </div>
+        <div class="llm-live" id="llm-live" hidden>
+          <div class="llm-meter"><b id="llm-tps">—</b><span>tok/s</span></div>
+          <dl class="llm-stats">
+            <div><dt>Proposals</dt><dd id="llm-n">0</dd></div><div><dt>Refuted</dt><dd id="llm-refuted">0</dd></div>
+            <div><dt>Proved</dt><dd id="llm-proved">0</dd></div><div><dt>Survived</dt><dd id="llm-survived">0</dd></div>
+            <div><dt>Invalid</dt><dd id="llm-invalid">0</dd></div></dl>
+        </div>
+        <div class="llm-io" id="llm-io" hidden>
+          <div class="llm-task" id="llm-task"></div>
+          <pre class="llm-stream" id="llm-stream" aria-live="polite"></pre>
+          <div class="llm-verdict" id="llm-verdict"></div>
+          <ol class="llm-log" id="llm-log"></ol>
+        </div>
       </div>
 
       <div class="grid-2 browser-grid">
