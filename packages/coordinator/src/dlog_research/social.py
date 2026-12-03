@@ -104,7 +104,7 @@ def device_entry(worker: str, caps: dict[str, Any]) -> dict[str, Any] | None:
                              f"≥{d['memory_gb']} GB" if d.get("memory_gb") else None, d.get("platform")) if p]
         return {"worker": worker, "source": "browser", "kind": kind, "kind_label": HARDWARE_KINDS.get(kind, "Browser"),
                 "label": " · ".join(parts) or "browser", "cores": d.get("cores"), "ram_gb": d.get("memory_gb"),
-                "gpus": [d["gpu"]] if d.get("gpu") else [], "steps_per_s": d.get("steps_per_s")}
+                "gpus": [d["gpu"]] if d.get("gpu") else [], "steps_per_s": d.get("steps_per_s"), "engine": d.get("engine")}
     return None
 
 

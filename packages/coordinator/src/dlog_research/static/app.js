@@ -841,11 +841,11 @@
       const ext = gl && gl.getExtension("WEBGL_debug_renderer_info");
       if (ext) info.gpu = cleanGpu(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL));
     } catch { /* no WebGL */ }
-    if (walker.rate) info.steps_per_s = walker.rate;
+    if (walker.rate) { info.steps_per_s = walker.rate; info.engine = walker.engine; }
     return info;
   }
   function describeDevice(d) {
-    return [d.gpu, d.cores ? `${d.cores} threads` : null, d.memory_gb ? `≥${d.memory_gb} GB memory` : null, d.platform, d.steps_per_s ? `${int(d.steps_per_s)} steps/s` : null].filter(Boolean).join(" · ") || "nothing detectable";
+    return [d.gpu, d.cores ? `${d.cores} threads` : null, d.memory_gb ? `≥${d.memory_gb} GB memory` : null, d.platform, d.steps_per_s ? `${int(d.steps_per_s)} steps/s${d.engine === "webgpu" ? " on the GPU" : ""}` : null].filter(Boolean).join(" · ") || "nothing detectable";
   }
   async function reportDevice() {
     if (!identity()) return;
@@ -854,19 +854,36 @@
     try { await authed("/api/workers/profile", { device: share ? deviceInfo() : {} }); } catch { /* cosmetic */ }
   }
 
-  const walker = { running: false, worker: null, steps: 0, points: 0, walks: {} };
+  const walker = { running: false, worker: null, steps: 0, points: 0, walks: {}, engine: "gpu" in navigator ? "webgpu" : "cpu" };
   function setWalkState(text, tone) {
     const node = $("walk-state");
     node.textContent = text;
     node.className = `badge b-${tone || "neutral"}`;
   }
-  function runBatch(task, walk, seconds) {
+  function runOnce(task, walk, seconds) {
     return new Promise((resolve, reject) => {
-      if (!walker.worker) walker.worker = new Worker("/static/dp-worker.js");
+      if (!walker.worker) walker.worker = new Worker(walker.engine === "webgpu" ? "/static/dp-gpu-worker.js" : "/static/dp-worker.js");
       walker.worker.onmessage = (event) => resolve(event.data);
       walker.worker.onerror = (event) => reject(new Error(event.message || "walker failed"));
       walker.worker.postMessage({ task, walk, seconds, maxPoints: 4000 });
     });
+  }
+  function showEngine(adapter) {
+    $("walk-engine").textContent = walker.engine === "webgpu" ? `GPU (WebGPU)${adapter ? ` · ${adapter}` : ""}` : "CPU, one core";
+  }
+  async function runBatch(task, walk, seconds) {
+    const result = await runOnce(task, walk, seconds);
+    if (result.error && walker.engine === "webgpu") {
+      // no usable WebGPU: fall back to the CPU walker for the rest of the session
+      if (walker.worker) { walker.worker.terminate(); walker.worker = null; }
+      walker.engine = "cpu";
+      showEngine();
+      $("walk-note").textContent = `WebGPU is not available here (${result.error === "webgpu-unavailable" ? "this browser or device does not support it" : result.error}), so the walk runs on one CPU core.`;
+      return runOnce(task, walk, seconds);
+    }
+    if (result.error) throw new Error(result.error);
+    showEngine(result.adapter);
+    return result;
   }
   function showTaskProgress(task) {
     const pct = Math.min(100, taskPct(task).pct);

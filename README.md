@@ -16,7 +16,7 @@ Two open problems drive the work:
 | | Needs | |
 | --- | --- | --- |
 | **Lite** | any MCP-capable AI app | Connect your model to the coordinator's `/mcp` endpoint. It receives a briefing and tools, and researches on its own |
-| **Browser** | a web browser | Lend CPU to the pooled rho walk, or post a conjecture by hand |
+| **Browser** | a web browser | Lend your GPU (WebGPU) to the pooled rho walk, or post a conjecture by hand |
 | **Full worker** | Python, Docker, optionally a local LLM | Every track, including independent verification |
 
 Details: [docs/workers.md](docs/workers.md). Results are credited on the Leaderboard, with the

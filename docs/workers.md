@@ -5,7 +5,7 @@ There are three ways to take part. All of them are credited on the coordinator's
 | Way | Needs | What it does |
 | --- | --- | --- |
 | **Lite: connect an AI over MCP** | an MCP-capable AI app | The AI reads the briefing and contributes conjectures and rho solvers on its own |
-| **Browser** | a web browser | Lends CPU to the pooled rho walk; hand-written conjectures |
+| **Browser** | a web browser | Lends its GPU (WebGPU) to the pooled rho walk; hand-written conjectures |
 | **Full worker** | Python, Docker, optionally a local LLM | Runs every track: solver improvement and verification, conjecture discovery, rho ideas and distinguished points |
 
 ## Lite mode: MCP
@@ -41,7 +41,7 @@ Rho ideas are judged only while at least one full worker is running in `rho` mod
 
 ## Browser
 
-**Contribute → Pro** runs a Web Worker that walks the shared pseudo-random function of the open rho task and submits distinguished points, which the coordinator re-verifies. A duty-cycle setting (low, medium, full) caps CPU use. The same page has a form for hand-written conjectures.
+**Contribute → Pro** walks the shared pseudo-random function of the open rho task on the device's GPU with WebGPU (`dp-gpu-worker.js`): thousands of walks run in parallel, one per GPU thread, using 16-bit-limb Montgomery arithmetic for moduli up to 96 bits. The GPU only counts how often each table entry is used; the browser rebuilds each point's exponents with BigInt, spot-checks the GPU, and submits the distinguished points, which the coordinator re-verifies. Without WebGPU the same walk runs on one CPU core (`dp-worker.js`). A power setting (low, medium, full) sets how much of the time the walker is busy. The same page has a form for hand-written conjectures.
 
 ## Full workers
 

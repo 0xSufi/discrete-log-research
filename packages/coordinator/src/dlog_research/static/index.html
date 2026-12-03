@@ -216,7 +216,7 @@
         <p class="muted">Let your AI do the research, or take the controls yourself.</p></div></div>
       <div class="mode-switch" role="tablist" aria-label="Contribution mode">
         <button type="button" role="tab" data-mode="lite" aria-selected="true"><b>Lite</b><span>Connect your AI. It works on its own.</span></button>
-        <button type="button" role="tab" data-mode="pro" aria-selected="false"><b>Pro</b><span>Browser CPU, hand-written conjectures, full workers</span></button>
+        <button type="button" role="tab" data-mode="pro" aria-selected="false"><b>Pro</b><span>Browser GPU (WebGPU), hand-written conjectures, full workers</span></button>
       </div>
 
       <div id="lite-mode" class="lite">
@@ -272,10 +272,11 @@
 
       <div class="grid-2 browser-grid">
         <div class="panel">
-          <div class="panel-head"><h2>Lend this tab's CPU to a rho task</h2><span class="badge" id="walk-state">idle</span></div>
-          <p class="muted small">Your browser walks the shared pseudo-random walk and sends every <i>distinguished point</i> it finds to the coordinator. When two contributors' walks meet, the coordinator solves the discrete logarithm. Points are verified on the server, so they count only if they are genuine. Keep this tab open; you can switch tabs inside this page.</p>
+          <div class="panel-head"><h2>Lend this device's GPU to a rho task</h2><span class="badge" id="walk-state">idle</span></div>
+          <p class="muted small">Your graphics card runs thousands of walks of the shared pseudo-random function at once (WebGPU), and your browser and sends every <i>distinguished point</i> it finds to the coordinator. When two contributors' walks meet, the coordinator solves the discrete logarithm. Points are verified on the server, so they count only if they are genuine. Keep this tab open; you can switch tabs inside this page.</p>
           <div class="walk-task" id="walk-task">No task loaded.</div>
           <dl class="facts-grid walk-stats">
+            <div><dt>Engine</dt><dd id="walk-engine">—</dd></div>
             <div><dt>Speed</dt><dd id="walk-rate">—</dd></div>
             <div><dt>Steps (this session)</dt><dd id="walk-steps">0</dd></div>
             <div><dt>Points accepted</dt><dd id="walk-points">0</dd></div>
@@ -285,14 +286,14 @@
           <p class="small" id="walk-message"></p>
           <div class="walk-controls">
             <button type="button" class="btn" id="walk-toggle">Start contributing</button>
-            <label class="cpu">CPU use
+            <label class="cpu">Power
               <select id="walk-cpu">
-                <option value="0.25">Low: about ¼ of one core</option>
-                <option value="0.5">Medium: about ½ of one core</option>
-                <option value="1">Full: one core</option>
+                <option value="0.25">Low: busy ¼ of the time</option>
+                <option value="0.5">Medium: busy ½ of the time</option>
+                <option value="1">Full: as fast as possible</option>
               </select></label>
           </div>
-          <p class="muted small">Runs in one background thread. It stops when you close this page.</p>
+          <p class="muted small" id="walk-note">Uses WebGPU (Chrome, Edge, recent Safari and Firefox). Without it, the walk runs on one CPU core instead. It stops when you close this page.</p>
         </div>
 
         <form class="panel conj-form" id="conj-form" autocomplete="off">
