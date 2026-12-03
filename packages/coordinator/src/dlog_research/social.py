@@ -264,6 +264,34 @@ def gpu_architecture(caps: dict[str, Any]) -> str:
     return "Other GPU"
 
 
+_SAMPLES_READY: set[int] = set()
+
+
+def _change_24h(db: Any, now: float, steps: float, tok: float) -> dict[str, Any]:
+    """Store one sample a minute (kept 48 h) and compare the last 10 minutes with the same time yesterday."""
+    with db.transaction() as connection:
+        if id(db) not in _SAMPLES_READY:
+            connection.execute("CREATE TABLE IF NOT EXISTS power_samples (t REAL PRIMARY KEY, steps REAL NOT NULL, tok REAL NOT NULL)")
+            _SAMPLES_READY.add(id(db))
+        last = connection.execute("SELECT MAX(t) AS t FROM power_samples").fetchone()["t"]
+        if last is None or now - last >= 60:
+            connection.execute("INSERT OR REPLACE INTO power_samples VALUES (?, ?, ?)", (now, steps, tok))
+            connection.execute("DELETE FROM power_samples WHERE t < ?", (now - 48 * 3600,))
+        recent = connection.execute("SELECT AVG(steps) AS s, AVG(tok) AS k FROM power_samples WHERE t >= ?", (now - 600,)).fetchone()
+        then = connection.execute("SELECT AVG(steps) AS s, AVG(tok) AS k, COUNT(*) AS n FROM power_samples WHERE t BETWEEN ? AND ?",
+                                  (now - 86400 - 900, now - 86400 + 900)).fetchone()
+
+    def pct(current: float | None, before: float | None) -> float | None:
+        if not then["n"] or before is None or current is None:
+            return None  # no sample from yesterday yet
+        if before == 0:
+            return None if current == 0 else float("inf")
+        return round(100 * (current - before) / before, 1)
+
+    out = {"steps": pct(recent["s"], then["s"]), "tok": pct(recent["k"], then["k"]), "has_baseline": bool(then["n"])}
+    return {k: ("new" if v == float("inf") else v) for k, v in out.items()}
+
+
 def power(db: Any, tracks: Any) -> dict[str, Any]:
     """Instant compute of the whole network and the pool of hardware behind it (home page)."""
     now = time.time()
@@ -292,7 +320,7 @@ def power(db: Any, tracks: Any) -> dict[str, Any]:
         history.append((now, steps, tok))
     return {"steps_per_s": steps, "tokens_per_s": round(tok, 1), "walkers_live": walkers_live, "models_live": models_live,
             "history": [{"t": round(t), "steps_per_s": s, "tokens_per_s": k} for t, s, k in history],
-            "pool": _pool_slices(pool), "pool_window_days": 7}
+            "pool": _pool_slices(pool), "pool_window_days": 7, "change_24h": _change_24h(db, now, steps, tok)}
 
 
 def _pool_slices(pool: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
