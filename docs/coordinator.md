@@ -31,12 +31,32 @@ For a container, see [`deploy/`](../deploy).
 | `DLOG_LEAN_STATUS` | `data/lean-status.json` | Output of `scripts/lean_status.py`, shown on the Proofs page |
 | `DLOG_AUTO_TASKS` | `1` | Open the next pooled-rho task when one is solved |
 | `DLOG_TASK_LADDER` | `64,72,80,88,96` | Bit sizes of automatically opened tasks |
+| `DLOG_HOST` / `DLOG_PORT` | `127.0.0.1` / `8000` | Bind address (also `--host` / `--port`) |
+| `DLOG_PUBLIC_URL` | unset | Dashboard URL the landing page links to and redirects to (used with `DLOG_SPLASH_HOSTS`) |
+| `DLOG_SPLASH_HOSTS` | unset | Comma-separated hostnames that serve the landing page at `/` instead of the dashboard |
+| `DLOG_MODEL_DIRECTORY` | built-in URL | JSON model catalog for the in-browser model picker; refreshed daily, empty string disables fetching |
+| `DLOG_GIT_DIR` | auto-detected | Repository whose latest commit the footer shows |
+| `DLOG_GIT_FETCH_MINUTES` | `10` | How often the footer commit is refreshed from the remote (`0` disables) |
+| `DLOG_GITHUB_REPO` / `DLOG_GITHUB_TOKEN` | unset | Fallback commit lookup through the GitHub API when no git checkout is available |
 
-Most limits can also be changed live in the admin panel: sign-ups open or closed, sign-ups per IP per hour, hand-written conjectures per contributor per hour, the task ladder and a site-wide announcement.
+Most limits can also be changed live in the admin panel (see below); live settings win over these defaults once set.
 
 ## Admin panel
 
 `/#/admin` (not linked from the navigation) signs in with `DLOG_ADMIN_KEY`. It shows server health and counts, edits live settings, opens and deletes pooled-rho tasks, deletes spam conjectures, and bans, revokes or erases contributors. Every action is written to an audit log. Ten wrong keys from one address lock it out for an hour.
+
+Live settings (stored in the database, applied immediately):
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `registration_open` | on | Allow new contributors and workers to sign up |
+| `registrations_per_ip_hour` | 10 | Sign-ups allowed per IP address per hour |
+| `evaluations_per_hour` | 20 | Hand-written conjectures the coordinator checks per contributor per hour |
+| `auto_tasks` | on | Open the next safe-prime puzzle automatically after each solve |
+| `task_ladder` | `64,72,80,88,96` | Bit sizes for the automatic ladder (32–96, safe-prime only) |
+| `announcement` | empty | Banner shown at the top of every page |
+
+The "Rho puzzles" panel creates tasks of any registered kind: a safe-prime size, or a real-curve walk (`secp256k1`, `p256`, `p384`). Curve tasks are opened manually and never join the automatic ladder — a curve task essentially never solves, so there is nothing to advance to. For an all-real-curves campaign see [tracks.md](tracks.md#real-curve-track-secp256k1-p-256-p-384).
 
 ## Behind a public hostname
 

@@ -73,6 +73,28 @@ The worker reports its hardware and probes the model endpoint (llama.cpp, Ollama
 
 Use `--once` to process one job, `--poll-interval 10` to change idle polling, and `--timeout 120` for longer evaluations. Stop a continuous worker with Ctrl-C; its lease returns to the queue after expiry.
 
+Every flag has an environment-variable form, so a worker can be configured entirely through the environment:
+
+| Variable | Flag | Default | Purpose |
+| --- | --- | --- | --- |
+| `DLOG_SERVER` | `--server` | `http://127.0.0.1:8000` | Coordinator URL |
+| `DLOG_CONTRIBUTOR` | `--contributor` | — (required) | Public contributor handle |
+| `DLOG_WORKER_NAME` | `--name` | hostname | Worker name |
+| `DLOG_CREDENTIALS` | `--credentials` | `.dlog-worker.json` | Bearer-token file (one per worker) |
+| `DLOG_REGISTRATION_KEY` | `--registration-key` | unset | Shared key if the coordinator requires one |
+| `OPENAI_BASE_URL` | `--llm-base-url` | `http://127.0.0.1:8001/v1` | OpenAI-compatible endpoint |
+| `DLOG_MODEL` | `--model` | `qwen3.8-flash-next` | Model name |
+| `OPENAI_API_KEY` | — | unset | Sent as the bearer token to the model endpoint |
+| `DLOG_MODEL_PARAMS` | `--model-params` | probed | Declared parameter count when the endpoint does not report one |
+| `DLOG_LLM_HARDWARE` | `--llm-hardware` | probed | Hardware description shown on the leaderboard |
+| `DLOG_EVAL_TIMEOUT` | `--timeout` | `60` | Per-case evaluation timeout (seconds) |
+| `DLOG_EVAL_REPEATS` | `--repeats` | `3` | Timing repetitions per case (solver track) |
+| `DLOG_MODE` | `--mode` | `safe-prime` | Track: `safe-prime`, `conjecture`, `rho`, `all` |
+| `DLOG_SANDBOX_IMAGE` | — | `python:3.11-slim` | Docker image for candidate evaluation |
+| `DLOG_LLM_THINKING` | — | `0` | `1` enables model thinking mode; off by default because some models spend the whole token budget reasoning and answer empty |
+
+`--rho-kinds` selects which rho jobs a worker takes (`verify`, `improve`, `dp`); a `--no-llm` worker verifies and walks distinguished points but proposes nothing. Curve tasks (`secp256k1`, `p256`, `p384`) are walked automatically by any rho worker — no extra flag.
+
 ## Deterministic local demonstration
 
 No LLM is required to validate the full protocol. With the coordinator running, use two distinct workers:
