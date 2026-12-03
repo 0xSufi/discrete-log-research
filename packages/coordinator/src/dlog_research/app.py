@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 from typing import Annotated, Any
 
+from .analytics import Analytics, classify_path
 from .admin import AdminError, AdminService
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -35,6 +36,7 @@ def create_app(database_path: str | None = None, service: ResearchService | None
     )
     admin = AdminService(research)
     research.admin = admin
+    analytics = Analytics(research.db)
     app = FastAPI(
         title="Discrete-log research coordinator",
         summary="Distributed, independently verified discrete-log algorithm research",
@@ -53,6 +55,12 @@ def create_app(database_path: str | None = None, service: ResearchService | None
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Any) -> Response:
         response = await call_next(request)
+        kind = classify_path(request.method, request.url.path)
+        if kind:
+            try:
+                analytics.record(kind, client_ip(request), request.headers.get("user-agent", ""), request.headers.get("cf-ipcountry"))
+            except Exception:  # statistics must never break a request
+                pass
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Frame-Options"] = "DENY"
@@ -306,6 +314,10 @@ def create_app(database_path: str | None = None, service: ResearchService | None
         return Response(status_code=405, headers={"Allow": "POST"})
 
     # ----------------------------------------------------------------- administration
+    @app.get("/api/admin/analytics")
+    def admin_analytics(ip: Annotated[str, Depends(require_admin)], days: int = 30) -> dict[str, Any]:
+        return analytics.report(days)
+
     @app.get("/api/admin/overview")
     def admin_overview(ip: Annotated[str, Depends(require_admin)]) -> dict[str, Any]:
         return admin.overview()

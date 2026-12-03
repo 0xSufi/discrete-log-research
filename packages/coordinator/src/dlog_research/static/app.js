@@ -677,8 +677,9 @@
   async function loadAdmin() {
     if (!adminKey()) { state.admin = null; return; }
     try {
-      const [overview, people] = await Promise.all([adminApi("GET", "/api/admin/overview"), adminApi("GET", "/api/admin/contributors")]);
-      state.admin = { overview, people };
+      const [overview, people, traffic] = await Promise.all([adminApi("GET", "/api/admin/overview"), adminApi("GET", "/api/admin/contributors"),
+        adminApi("GET", `/api/admin/analytics?days=${state.trafficDays || 30}`).catch(() => null)]);
+      state.admin = { overview, people, traffic };
     } catch (error) {
       $("admin-login-error").textContent = error.message;
     }
@@ -706,13 +707,103 @@
     });
     return button;
   }
+  // admin traffic dashboard ---------------------------------------------------------------------
+  const regionNames = (() => { try { return new Intl.DisplayNames(["en"], { type: "region" }); } catch { return null; } })();
+  function countryLabel(code) {
+    if (code === "??" || code === "XX") return ["🌐", "Unknown"];
+    if (code === "T1") return ["🧅", "Tor"];
+    const flag = /^[A-Z]{2}$/.test(code) ? String.fromCodePoint(...[...code].map((ch) => 0x1f1a5 + ch.charCodeAt(0))) : "🏳";
+    let name = code;
+    try { name = (regionNames && regionNames.of(code)) || code; } catch { /* unknown code */ }
+    return [flag, name];
+  }
+  function delta(now, before) {
+    if (!before) return now ? "first visitors today" : "no visits yet";
+    const d = Math.round((100 * (now - before)) / before);
+    return `${d >= 0 ? "▲" : "▼"} ${Math.abs(d)}% vs yesterday`;
+  }
+  function renderTraffic(t) {
+    const panel = $("admin-traffic");
+    panel.hidden = !t;
+    if (!t) return;
+    for (const b of panel.querySelectorAll("[data-days]")) b.setAttribute("aria-pressed", String(Number(b.dataset.days) === t.days));
+    const k = t.kpis;
+    $("traffic-note").textContent = t.note;
+    $("traffic-kpis").replaceChildren(
+      stat("Visitors today", int(k.visitors_today), delta(k.visitors_today, k.visitors_yesterday)),
+      stat("Page views today", int(k.views_today), delta(k.views_today, k.views_yesterday)),
+      stat("Visitors, 7 days", int(k.visitors_7d), `${int(k.visitors_period)} in ${t.days} days`),
+      stat("Countries", int(k.countries), `in ${t.days} days`),
+      stat("AI over MCP today", int(k.mcp_today), `calls · ${int(k.api_today)} API calls`),
+      stat("New contributors", int(k.signups_period), `in ${t.days} days`));
+    // daily line chart: one axis (counts), two series
+    const svg = $("traffic-daily"), W = 640, H = 200, P = { l: 34, r: 8, t: 10, b: 6 };
+    const days = t.daily, n = days.length;
+    const max = Math.max(4, ...days.map((d) => Math.max(d.visitors, d.views)));
+    const top = (() => { const step = 10 ** Math.floor(Math.log10(max)); return Math.ceil(max / step) * step; })();
+    const X = (i) => P.l + (n === 1 ? (W - P.l - P.r) / 2 : (i * (W - P.l - P.r)) / (n - 1));
+    const Y = (v) => P.t + (1 - v / top) * (H - P.t - P.b);
+    const el = (tag, attrs, text) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [a, v] of Object.entries(attrs)) e.setAttribute(a, v); if (text !== undefined) e.textContent = text; return e; };
+    const parts = [];
+    for (const v of [0, top / 2, top]) {
+      parts.push(el("line", { class: "tgrid", x1: P.l, x2: W - P.r, y1: Y(v), y2: Y(v) }));
+      parts.push(el("text", { class: "tylabel", x: P.l - 6, y: Y(v) + 4 }, int(v)));
+    }
+    const path = (key) => days.map((d, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(d[key]).toFixed(1)}`).join(" ");
+    parts.push(el("path", { class: "tarea", d: `${path("visitors")} L${X(n - 1)},${Y(0)} L${X(0)},${Y(0)} Z` }));
+    parts.push(el("path", { class: "tline s2", d: path("views") }));
+    parts.push(el("path", { class: "tline s1", d: path("visitors") }));
+    const cursor = el("line", { class: "tcursor", x1: 0, x2: 0, y1: P.t, y2: H - P.b, visibility: "hidden" });
+    parts.push(cursor);
+    const slot = (W - P.l - P.r) / Math.max(1, n - 1);
+    days.forEach((d, i) => {
+      const hit = el("rect", { class: "thit", x: X(i) - slot / 2, y: 0, width: slot, height: H });
+      hit.addEventListener("mouseenter", () => {
+        cursor.setAttribute("x1", X(i)); cursor.setAttribute("x2", X(i)); cursor.setAttribute("visibility", "visible");
+        const tip = $("traffic-tip");
+        tip.hidden = false;
+        tip.replaceChildren(h("b", {}, new Date(`${d.day}T00:00:00Z`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" })),
+          h("div", {}, h("span", { class: "sw s1" }), ` ${int(d.visitors)} visitors`), h("div", {}, h("span", { class: "sw s2" }), ` ${int(d.views)} page views`),
+          h("div", { class: "muted" }, `${int(d.mcp)} MCP · ${int(d.api)} API · ${int(d.signups)} sign-ups`));
+        tip.style.left = `${(X(i) / W) * 100}%`;
+      });
+      hit.addEventListener("mouseleave", () => { cursor.setAttribute("visibility", "hidden"); $("traffic-tip").hidden = true; });
+      parts.push(hit);
+    });
+    svg.replaceChildren(...parts);
+    const fmtDay = (s) => new Date(`${s}T00:00:00Z`).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+    $("traffic-xaxis").replaceChildren(...[0, Math.floor((n - 1) / 2), n - 1].map((i) => h("span", {}, fmtDay(days[i].day))));
+    // hours
+    const hmax = Math.max(1, ...t.hourly);
+    $("traffic-hours").replaceChildren(...t.hourly.map((v, hr) => h("div", { class: `thour${hr === t.hour_now ? " now" : ""}${hr > t.hour_now ? " future" : ""}`, title: `${String(hr).padStart(2, "0")}:00 UTC · ${int(v)} requests` },
+      h("span", { style: `height:${v ? Math.max(4, (100 * v) / hmax) : 0}%` }))));
+    // countries
+    const cmax = Math.max(1, ...t.countries.map((c) => c.visitors));
+    $("traffic-country-count").textContent = t.countries.length ? `top ${t.countries.length} · ${t.days} days` : "";
+    $("traffic-countries").tBodies[0].replaceChildren(...(t.countries.length ? t.countries.map((c) => {
+      const [flag, name] = countryLabel(c.country);
+      return h("tr", {}, h("td", {}, h("div", { class: "tc-name" }, h("span", { class: "flag", "aria-hidden": "true" }, flag), h("span", {}, name)),
+        h("div", { class: "tc-bar" }, h("span", { style: `width:${(100 * c.visitors) / cmax}%` }))),
+        h("td", { class: "num" }, int(c.visitors)), h("td", { class: "num" }, int(c.views)), h("td", { class: "num" }, int(c.mcp)));
+    }) : [h("tr", {}, h("td", { colspan: 4, class: "muted" }, "No visits recorded yet."))]));
+    // devices
+    const DEV = [["desktop", "Desktop", "s1"], ["mobile", "Mobile", "s2"], ["app", "Apps & AI clients", "s3"], ["bot", "Bots", "s6"]];
+    const dtotal = DEV.reduce((s, [key]) => s + (t.devices[key] || 0), 0);
+    $("traffic-devices").replaceChildren(...(dtotal ? DEV.filter(([key]) => t.devices[key]).map(([key, label, cls]) => h("div", { class: `tseg-part ${cls}`, style: `flex-grow:${t.devices[key]}`, title: `${label}: ${int(t.devices[key])}` })) : [h("div", { class: "tseg-empty" })]));
+    $("traffic-devices-legend").replaceChildren(...DEV.map(([key, label, cls]) => h("li", {}, h("span", { class: `sw ${cls}` }), h("span", {}, label), h("b", {}, int(t.devices[key] || 0)),
+      h("span", { class: "muted small" }, dtotal ? pctText((100 * (t.devices[key] || 0)) / dtotal) : ""))));
+    const KIND = [["page", "Page loads"], ["api", "API calls"], ["mcp", "MCP calls"]];
+    $("traffic-kinds").replaceChildren(...KIND.map(([key, label]) => h("div", {}, h("b", {}, int(t.kinds[key] || 0)), h("span", { class: "muted small" }, label))));
+  }
+
   function renderAdmin() {
     const signedIn = Boolean(state.admin);
     $("admin-login").hidden = signedIn;
     $("admin-body").hidden = !signedIn;
     $("admin-signout").hidden = !signedIn;
     if (!signedIn) return;
-    const { overview, people } = state.admin;
+    const { overview, people, traffic } = state.admin;
+    renderTraffic(traffic);
     const sv = overview.server, c = overview.counts;
     $("admin-stats").replaceChildren(
       stat("Server load", sv.load ? sv.load.map((v) => fixed(v, 1)).join(" / ") : "—", `${sv.cpus} CPUs · up ${Math.round(sv.uptime_s / 3600)} h`),
@@ -751,7 +842,14 @@
     else lt.replaceChildren(...overview.log.map((e) => h("tr", {}, h("td", {}, time(e.at)), h("td", { class: "title" }, e.action),
       h("td", { class: "sub" }, Object.entries(e.detail || {}).map(([k, v]) => `${k}: ${v}`).join(" · ")), h("td", { class: "sub" }, e.ip))));
   }
+  function initTraffic() {
+    for (const b of document.querySelectorAll("#admin-traffic [data-days]")) b.addEventListener("click", async () => {
+      state.trafficDays = Number(b.dataset.days);
+      try { state.admin.traffic = await adminApi("GET", `/api/admin/analytics?days=${state.trafficDays}`); renderTraffic(state.admin.traffic); } catch (error) { toast(error.message); }
+    });
+  }
   function initAdmin() {
+    initTraffic();
     $("admin-login").addEventListener("submit", async (event) => {
       event.preventDefault();
       sessionStorage.setItem(ADMIN_KEY, $("admin-key").value.trim());
