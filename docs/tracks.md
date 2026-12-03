@@ -173,6 +173,20 @@ shows the same fraction-of-expected-steps bar with an explicit walk-quality cave
 browser walker skips them (it only has modular arithmetic, no curve math yet). The admin panel
 creates them from the "Rho puzzles" kind selector.
 
+**Running a real-curves-only campaign.** The toy safe-prime groups stay in the code on
+purpose: they are the evaluation harness (solver candidates are verified on hidden groups
+small enough to actually solve, which real curves can never be). But a coordinator's *live
+campaign* can be all real curves:
+
+1. In `#/admin`, uncheck "Open the next rho puzzle automatically after each solve" (the
+   `auto_tasks` setting) so no new safe-prime puzzles appear after solves.
+2. Delete any open safe-prime puzzles in the same "Rho puzzles" panel.
+3. Open one walk per curve of interest (`secp256k1`, `p256`, `p384`) from the same panel or
+   via `POST /api/rho/tasks`.
+
+The shared-puzzles section then shows only real-curve tasks, walked by Python workers
+(`dlog-worker --mode rho`); rankings and points continue to accrue from verified points.
+
 ## Reproducing
 
 ```bash
