@@ -443,3 +443,4 @@ a.task:hover { background: var(--surface-2); }
 .pc-speed.live b { color: var(--green, #1a7f37); }
 .pc-speed.none { opacity: .6; }
 .profile-head .pc-speed { font-size: 13px; text-align: left; margin-bottom: 2px; }
+#pro-mode > * + * { margin-top: 16px; }
