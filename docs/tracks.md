@@ -137,6 +137,21 @@ Nothing found here bears on the disputed `d_F4 ≤ 4` hypothesis.
 - A 30-trial calibration of the same walker on 40-bit groups gives mean 0.90 ± 0.18 × `√(πq/2)`, minimum 0.11.
 - The 64-bit task was solved by two workers pooling 115,158 distinguished points: 1.90×10⁹ walk steps, 0.61× expected. The coordinator checked `pow(g, x, p) == h`.
 
+### secp256k1 real-parameter track
+
+`dlog_rho/secp256k1.py` adds the secp256k1 group (order `N`, generator `G`) as a first-class
+oracle kind for the same sandboxed evaluator. Cases carry `"kind": "secp256k1"`; elements are
+points encoded as integers `2x + parity` (infinity encodes as `0`), so r-adding walk solvers —
+`x & mask`, `x % R`, distinguished-point tests — run unchanged. `mul` is a point addition,
+`pow` is double-and-add charged as square-and-multiply, and `inv` (negation) costs 1.
+
+Challenges are self-generated (`h = x·G` for a random, never-stored `x`); no external keys or
+signatures are ever targets. A full solve is ~2^128.6 group operations (`expected_steps()`), so
+`all_correct` is never the metric here. The track measures algorithmic improvement: ops per
+walk step, walk-table setup cost, and distinguished-point throughput, all counted by the same
+oracle. The scoreboard framing is "fraction of expected steps", which measures walk quality,
+not proximity to a break.
+
 ## Reproducing
 
 ```bash
