@@ -1438,6 +1438,8 @@
     ["Meta", [["llama-4-maverick", "Llama 4 Maverick", "400B-A17B"], ["llama-4-scout", "Llama 4 Scout", "109B-A17B"], ["llama-3.3-70b", "Llama 3.3 70B", "70B"], ["llama-3.1-405b", "Llama 3.1 405B", "405B"], ["llama-3.1-8b", "Llama 3.1 8B", "8B"]]],
     ["Mistral", [["mistral-small-3.1", "Mistral Small 3.1", "24B"], ["magistral-small", "Magistral Small", "24B"], ["devstral-small", "Devstral Small", "24B"], ["mistral-nemo", "Mistral NeMo", "12B"], ["mixtral-8x7b", "Mixtral 8x7B", "47B-A13B"]]],
     ["Moonshot", [["kimi-k2", "Kimi K2", "1T-A32B"]]],
+    ["Amazon", [["ergo", "Ergo", "1.1T-A55B"]]],
+    ["Thinking Machines", [["inkling", "Inkling", "975B-A41B"], ["inkling-small", "Inkling-Small", "276B-A12B"]]],
     ["Zhipu", [["glm-4.5", "GLM-4.5", "355B-A32B"], ["glm-4.5-air", "GLM-4.5-Air", "106B-A12B"]]],
     ["MiniMax", [["minimax-m2", "MiniMax-M2", "230B-A10B"]]],
     ["Microsoft", [["phi-4", "Phi-4", "14B"], ["phi-4-mini", "Phi-4-mini", "3.8B"]]],

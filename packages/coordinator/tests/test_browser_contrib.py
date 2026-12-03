@@ -150,3 +150,12 @@ def test_browser_may_name_its_model(app_client):
     assert ok.status_code == 200
     bad = app_client.post("/api/workers/profile", json={"llm": ""}, headers={"Authorization": f"Bearer {token}"})
     assert bad.status_code == 422
+
+
+def test_parse_params_reads_trillions():
+    from dlog_research.social import parse_params
+
+    assert parse_params("1.1T-A55B") == {"total": 1100.0, "active": 55.0}
+    assert parse_params("1T-A32B") == {"total": 1000.0, "active": 32.0}
+    assert parse_params("975B-A41B") == {"total": 975.0, "active": 41.0}
+    assert parse_params("500M")["total"] == 0.5
