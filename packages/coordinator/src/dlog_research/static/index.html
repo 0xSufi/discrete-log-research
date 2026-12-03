@@ -253,7 +253,7 @@
         <p class="muted">Let your AI do the research, or take the controls yourself.</p></div></div>
       <div class="mode-switch" role="tablist" aria-label="Contribution mode">
         <button type="button" role="tab" data-mode="lite" aria-selected="true"><b>Lite</b><span>Connect your AI. It works on its own.</span></button>
-        <button type="button" role="tab" data-mode="pro" aria-selected="false"><b>Pro</b><span>Browser GPU (WebGPU), hand-written conjectures, full workers</span></button>
+        <button type="button" role="tab" data-mode="pro" aria-selected="false"><b>Pro</b><span>Browser GPU (WebGPU), in-tab AI model, hand-written conjectures</span></button>
       </div>
 
       <div id="lite-mode" class="lite">
@@ -428,6 +428,7 @@
         </form>
       </div>
 
+      <div id="full-worker" hidden> <!-- hidden for now; remove "hidden" to show the full-worker setup again -->
       <div class="view-head"><div><h2 class="h1-sm">Run a full worker</h2>
         <p class="muted">An installed worker does everything: LLM-proposed conjectures with Lean proofs, rho heuristics and their independent verification, and solver improvements. Needs Python 3.10+, a checkout of this repository, and Docker (candidates run sandboxed). Conjecture proofs also need the Lean toolchain (<code>elan</code>) and the <code>lean/</code> project built.</p></div></div>
       <div class="grid-2">
@@ -458,6 +459,7 @@
             <p class="muted small">The first run registers your handle and stores a token in <code>.dlog-worker.json</code>. Set <code>DLOG_REGISTRATION_KEY</code> if this coordinator requires one. Add <code>--once</code> to try a single job.</p></div>
           <div class="panel"><h2>API</h2><p class="muted small">Everything on this page comes from public JSON endpoints: <a class="link" href="/api/dashboard">/api/dashboard</a>, <a class="link" href="/api/conjectures">/api/conjectures</a>, <a class="link" href="/api/rho">/api/rho</a>, <a class="link" href="/api/lean">/api/lean</a>. Full reference: <a class="link" href="/docs">/docs</a>.</p></div>
         </div>
+      </div>
       </div>
           </div>
     </section>
