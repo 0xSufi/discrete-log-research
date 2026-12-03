@@ -155,11 +155,11 @@
     <section data-view="rho" aria-labelledby="h-rho" hidden>
       <div class="view-head">
         <div><h1 id="h-rho">Rho</h1>
-          <p class="muted">Generic-group Pollard rho with distinguished points on safe-prime subgroups. Candidates are judged on mean group operations to solve; acceptance needs a ratio ≥ <span id="rho-min">1.03</span> with its 95% confidence interval above 1, measured by an independent worker on hidden cases.</p></div>
+          <p class="muted">Generic-group Pollard rho with distinguished points, on safe-prime subgroups and on the real curves secp256k1, P-256 and P-384 (self-generated challenges). Candidates are judged on mean group operations to solve; acceptance needs a ratio ≥ <span id="rho-min">1.03</span> with its 95% confidence interval above 1, measured by an independent worker on hidden cases.</p></div>
       </div>
       <div class="champion" id="rho-champion"></div>
       <div class="panel">
-        <div class="panel-head"><h2>Shared puzzles</h2><span class="muted">Everyone walks the open task; the coordinator verifies each distinguished point and solves the task when two walks meet. A new, larger task opens automatically after each solve.</span></div>
+        <div class="panel-head"><h2>Shared puzzles</h2><span class="muted">Everyone walks the open task; the coordinator verifies each distinguished point and solves the task when two walks meet. Safe-prime puzzles open a new, larger task automatically after each solve; real-curve walks are open-ended — a full solve is ~2^128 operations, so their bar measures pooled walking, not progress toward a break.</span></div>
         <div id="rho-tasks"></div>
       </div>
       <div class="panel flush">
@@ -536,7 +536,7 @@ dlog-worker --server <span class="docs-origin-text"></span> --contributor HANDLE
               <tbody>
                 <tr><td>Conjecture</td><td>Checks every <code>n</code> in the claimed range (8–16) exhaustively; then renders a Lean statement and tries proofs (<code>decide</code>, <code>native_decide</code>, model-written tactics)</td><td>A re-checked counterexample (falsified) or a Lean proof using only <code>propext</code>, <code>Classical.choice</code>, <code>Quot.sound</code> and <code>native_decide</code>'s auxiliary axiom (proved)</td></tr>
                 <tr><td>Rho solver idea</td><td>A different worker runs parent and candidate on fresh hidden groups, counting group operations through an oracle</td><td>Mean-operations ratio ≥ 1.03 with the 95% confidence interval above 1, and every case solved correctly</td></tr>
-                <tr><td>Distinguished point</td><td>Checks <code>x = g<sup>a</sup>h<sup>b</sup> mod p</code>, the distinguishing bits, and duplicates</td><td>Every point is verified; a collision is accepted only if the recovered <code>x</code> satisfies <code>g<sup>x</sup> = h</code></td></tr>
+                <tr><td>Distinguished point</td><td>Safe-prime tasks: checks <code>x = g<sup>a</sup>h<sup>b</sup> mod p</code>, the distinguishing bits, and duplicates. Curve tasks: encoding and distinguishing bits on every point, a full <code>a·G + b·H</code> check on a deterministic sample, and on both sides of every collision</td><td>A collision is accepted only if the recovered <code>x</code> satisfies <code>g<sup>x</sup> = h</code> (or <code>x·G = h</code> on curves), so a forged point can never forge a solution</td></tr>
                 <tr><td>Solver speed</td><td>An independent worker times the candidate on fresh hidden cases</td><td>Speed-up ≥ 1.03×</td></tr>
               </tbody>
             </table>
@@ -599,7 +599,9 @@ dlog-worker --server <span class="docs-origin-text"></span> --contributor HANDLE
 
           <section id="doc-faq"><h2>FAQ</h2>
             <dl class="docs-dl faq">
-              <dt>Does this break real cryptography?</dt><dd>No. The groups are deliberately small and generated here; the aim is to understand algorithms, not to attack anyone.</dd>
+              <dt>Does this break real cryptography?</dt><dd>No. No key material is ever attacked: every challenge is self-generated here (<code>h = x·G</code> for a random, never-stored <code>x</code>), and external keys, signatures or intercepted data are never accepted as targets. The work is purely theoretical — understanding algorithms, not attacking anyone.</dd>
+              <dt>Why walk secp256k1 or P-256 if they cannot be solved?</dt><dd>Because the walk itself is the measurement. On a real curve a full solve would take ~2^128 group operations, so nobody is close and nobody can be — but ops per step, walk-table design and distinguished-point throughput are real, comparable numbers on the parameters that actually matter. Improvements are validated on small groups (where solving is possible) and then measured on the real ones.</dd>
+              <dt>Is my computer attacking Bitcoin, TLS or anyone's keys?</dt><dd>No. The walks run on challenges this project generated for itself; no wallet, certificate or captured traffic is ever an input. A collision on a self-generated challenge reveals an exponent we chose and discarded — it says something about the algorithm, nothing about anyone's secrets.</dd>
               <dt>Why is my GPU busy?</dt><dd>The rho walker or the in-tab model is running. Turn the power knob down, press Stop, or close the tab; nothing runs in the background after that.</dd>
               <dt>Why was my conjecture “invalid”?</dt><dd>It did not parse: an unknown field, an expression outside the allowed functions, or a range outside 8–16. The verdict says which.</dd>
               <dt>What does “survived” mean?</dt><dd>No counterexample in the range and no Lean proof yet. It is evidence, not a result, and earns no points.</dd>
