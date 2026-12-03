@@ -18,6 +18,7 @@ import secrets
 import shutil
 import time
 import uuid
+from collections import deque
 from importlib.resources import files
 from typing import Any
 
@@ -156,6 +157,9 @@ class TrackService:
 
         self._evaluating = threading.Lock()
         self._evaluations: dict[Any, list[float]] = {}
+        self._step_log: deque[tuple[float, int, str]] = deque()  # (time, steps, worker) of recent submissions
+        self.power_history: deque[tuple[float, float, float]] = deque(maxlen=180)  # (time, steps/s, tok/s)
+        self._power_lock = threading.Lock()
         if lean_check is None:
             from dlog_discovery.lean_gen import lean_available
 
@@ -491,6 +495,31 @@ class TrackService:
                                            "solution", "points_count", "steps_total", "collisions", "created_at",
                                            "solved_at")}
 
+    STEP_WINDOW = 60.0
+
+    def _log_steps(self, steps: int, worker_id: str = "") -> None:
+        now = time.time()
+        with self._lock_power():
+            if steps:
+                self._step_log.append((now, steps, worker_id))
+            while self._step_log and now - self._step_log[0][0] > self.STEP_WINDOW:
+                self._step_log.popleft()
+
+    def _lock_power(self):
+        return self._power_lock
+
+    def steps_per_second(self) -> float:
+        """Average pooled-rho speed of everyone over the last minute."""
+        self._log_steps(0)
+        with self._lock_power():
+            return sum(entry[1] for entry in self._step_log) / self.STEP_WINDOW
+
+    def active_walkers(self) -> int:
+        """Devices that submitted walk steps in the last minute."""
+        self._log_steps(0)
+        with self._lock_power():
+            return len({entry[2] for entry in self._step_log})
+
     def submit_points(self, worker: dict[str, Any], task_id: int, points: list, steps: int) -> dict[str, Any]:
         if len(points) > 5000:
             raise ValueError("at most 5000 points per submission")
@@ -541,6 +570,9 @@ class TrackService:
                 connection.execute("""UPDATE rho_tasks SET status = 'solved', solution = ?, solved_by = ?, solved_at = ?
                     WHERE id = ?""", (str(solution), worker["id"], self.now(), task_id))
             connection.execute("UPDATE workers SET last_seen = ? WHERE id = ?", (time.time(), worker["id"]))
+        # the home page's live steps/s: claimed steps, capped at what the submitted points make plausible
+        plausible = (len(points) + 1) * 8 << int(task["theta_bits"])
+        self._log_steps(min(max(0, int(steps)), plausible) if accepted or duplicates else 0, worker["id"])
         next_task = self.queue_next_task(task["bits"]) if solution is not None else None
         return {"accepted": accepted, "rejected": rejected, "duplicates": duplicates,
                 "next_task": next_task["id"] if next_task else None,

@@ -62,6 +62,30 @@
         <div class="roadmap" id="roadmap"></div>
       </div>
 
+      <div class="power-panel panel" id="power-panel">
+        <div class="panel-head"><div><p class="kicker">Live compute</p><h2>Power of the network right now</h2></div>
+          <span class="live-pill" id="power-live"><span class="presence-dot"></span><span id="power-live-text">—</span></span></div>
+        <div class="meters">
+          <div class="meter-tile" id="meter-steps">
+            <div class="meter-label">Rho walk</div>
+            <div class="meter-value"><b data-meter="steps">0</b><span>steps/s</span></div>
+            <div class="spark-wrap"><svg class="spark" viewBox="0 0 300 56" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area"/><path class="spark-line"/></svg><span class="spark-dot" aria-hidden="true"></span></div>
+            <div class="meter-sub" id="meter-steps-sub"></div>
+          </div>
+          <div class="meter-tile" id="meter-tok">
+            <div class="meter-label">Language models</div>
+            <div class="meter-value"><b data-meter="tok">0</b><span>tok/s</span></div>
+            <div class="spark-wrap"><svg class="spark" viewBox="0 0 300 56" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area"/><path class="spark-line"/></svg><span class="spark-dot" aria-hidden="true"></span></div>
+            <div class="meter-sub" id="meter-tok-sub"></div>
+          </div>
+        </div>
+        <div class="pool">
+          <div class="pool-head"><h3>Hardware pool</h3><span class="muted small" id="pool-total"></span></div>
+          <div class="pool-bar" id="pool-bar" role="img"></div>
+          <ul class="pool-legend" id="pool-legend"></ul>
+        </div>
+      </div>
+
       <div class="you panel" id="you" hidden></div>
 
       <div class="stats" id="stats"></div>

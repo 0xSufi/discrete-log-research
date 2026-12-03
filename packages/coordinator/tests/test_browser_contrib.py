@@ -104,3 +104,27 @@ def test_presence_and_live_throughput(app_client):
     person = next(p for p in app_client.get("/api/community").json()["people"] if p["handle"] == "speedy")
     assert person["live"] is True and person["last_seen"]
     assert person["speed"]["tokens_per_s"] == 31.2 and person["speed"]["live"] is True and person["speed"]["source"] == "live"
+
+
+def test_live_power_counts_plausible_steps_only(app_client):
+    from dlog_rho.distributed import step_table
+
+    task = app_client.post("/api/rho/tasks", json={"bits": 32, "theta_bits": 4}, headers={"X-Admin-Key": "test-admin-key"}).json()
+    p, q, g, h = (int(task[k]) for k in ("p", "q", "g", "h"))
+    token = _token(app_client, "walker-1")
+    # one genuine distinguished point, with an absurd claimed step count
+    import random
+    _, _, _ = step_table(task)
+    while True:
+        a, b = random.randrange(q), random.randrange(q)
+        x = pow(g, a, p) * pow(h, b, p) % p
+        if x & 15 == 0:
+            break
+    result = app_client.post(f"/api/rho/tasks/{task['id']}/points", json={"points": [[str(x), str(a), str(b)]], "steps": 10**15},
+                             headers={"Authorization": f"Bearer {token}"}).json()
+    assert result["accepted"] == 1
+    power = app_client.get("/api/community").json()["power"]
+    assert power["walkers_live"] == 1
+    assert 0 < power["steps_per_s"] <= (1 + 1) * 8 * 16 / 60  # capped at what one point makes plausible
+    assert [g["key"] for g in power["pool"]][:2] == ["gpu_machine", "browser_gpu"]
+    assert sum(g["devices"] for g in power["pool"]) >= 1

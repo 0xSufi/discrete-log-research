@@ -226,6 +226,55 @@ def _speed(entry: dict[str, Any] | None) -> dict[str, Any] | None:
             "measured_at": datetime.fromtimestamp(measured, timezone.utc).isoformat() if measured else None}
 
 
+POOL = (  # fixed order = fixed colour slot
+    ("gpu_machine", "GPU machines"), ("browser_gpu", "Browsers on a GPU"), ("cpu_machine", "CPU machines"),
+    ("browser_cpu", "Browsers on a CPU"), ("mobile", "Phones & tablets"), ("mcp", "AI apps (MCP)"),
+)
+
+
+def _pool_kind(caps: dict[str, Any]) -> str | None:
+    if caps.get("mode") == "mcp":
+        return "mcp"
+    if caps.get("hardware"):
+        return "gpu_machine" if caps["hardware"].get("kind") in ("gpu", "gpu-cluster") else "cpu_machine"
+    device = caps.get("device")
+    if device or caps.get("mode") == "browser":
+        device = device or {}
+        if device.get("kind") in ("phone", "tablet"):
+            return "mobile"
+        return "browser_gpu" if device.get("engine") == "webgpu" else "browser_cpu"
+    return None
+
+
+def power(db: Any, tracks: Any) -> dict[str, Any]:
+    """Instant compute of the whole network and the pool of hardware behind it (home page)."""
+    now = time.time()
+    tok = 0.0
+    models_live = 0
+    pool = {key: {"key": key, "label": label, "devices": 0, "live": 0} for key, label in POOL}
+    with db.read() as connection:
+        for row in connection.execute("SELECT capabilities_json, last_seen FROM workers WHERE last_seen > ?",
+                                      (now - 7 * 86400,)):
+            caps = json.loads(row["capabilities_json"] or "{}")
+            live = now - row["last_seen"] < LIVE_SECONDS
+            thr = caps.get("throughput") or {}
+            if thr.get("tokens_per_s") and now - thr.get("at", 0) < 300:
+                tok += float(thr["tokens_per_s"])
+                models_live += 1
+            kind = _pool_kind(caps)
+            if kind:
+                pool[kind]["devices"] += 1
+                pool[kind]["live"] += int(live)
+    steps = tracks.steps_per_second()
+    walkers_live = tracks.active_walkers()
+    history = tracks.power_history
+    if not history or now - history[-1][0] >= 20:
+        history.append((now, steps, tok))
+    return {"steps_per_s": steps, "tokens_per_s": round(tok, 1), "walkers_live": walkers_live, "models_live": models_live,
+            "history": [{"t": round(t), "steps_per_s": s, "tokens_per_s": k} for t, s, k in history],
+            "pool": [entry for entry in pool.values()], "pool_window_days": 7}
+
+
 def community(db: Any, dash: dict[str, Any], tracks: Any, lean: dict[str, Any]) -> dict[str, Any]:
     extra = tracks.extra_points()
     usage: dict[str, dict[str, dict[str, int]]] = {}
@@ -368,6 +417,7 @@ def community(db: Any, dash: dict[str, Any], tracks: Any, lean: dict[str, Any]) 
         entry["score"] = entry["proved"] * 30 + entry["falsified"] * 15 + entry["rho_accepted"] * 100
     models = sorted(board.values(), key=lambda e: -e["score"])
     return {"mission": mission(dash, lean, people, tracks.max_solved_bits(), cumulative), "people": people,
+            "power": power(db, tracks),
             "models": models, "rho_cumulative": cumulative,
             "badge_catalog": [{"key": k, "label": l, "icon": i, "description": d, "thresholds": th}
                               for k, l, i, d, _m, th in TIERED]}

@@ -480,3 +480,41 @@ a.task:hover { background: var(--surface-2); }
 .power-presets { display: grid; grid-template-columns: repeat(3, 72px); }
 .power-presets button { width: 100%; text-align: center; }
 .power-speed b.empty { background: none; color: var(--muted); -webkit-text-fill-color: var(--muted); }
+
+/* live compute (home) */
+.power-panel { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; display: flex; flex-direction: column; gap: 18px; }
+@media (prefers-color-scheme: dark) { .power-panel { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; } }
+.power-panel .panel-head { align-items: flex-start; }
+.power-panel .kicker { margin: 0 0 2px; }
+.live-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; font-weight: 600; color: var(--muted); }
+.live-pill.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--border)); }
+.live-pill.on .presence-dot { background: var(--ok); animation: presence-pulse 2s infinite; }
+.meters { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.meter-tile { position: relative; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px 12px; background: linear-gradient(160deg, var(--surface) 40%, color-mix(in srgb, var(--accent) 7%, var(--surface))); }
+.meter-label { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.meter-value { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+.meter-value b { font-size: 38px; font-weight: 750; letter-spacing: -.02em; line-height: 1.05; background: linear-gradient(90deg, var(--accent), #8b5cf6); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.meter-value span { font-size: 14px; color: var(--muted); font-weight: 560; }
+.spark { width: 100%; height: 56px; display: block; overflow: visible; }
+.spark-line { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.spark-area { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: none; }
+.spark-wrap { position: relative; }
+.spark-dot { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--surface), 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent); transition: top .6s ease, left .6s ease; }
+.meter-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.pool-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.pool-head h3 { margin: 0; font-size: 14px; }
+.pool-bar { display: flex; gap: 2px; height: 28px; border-radius: 8px; overflow: hidden; background: var(--surface-2); }
+.pool-seg { min-width: 6px; display: flex; align-items: center; justify-content: center; transition: flex-grow .6s cubic-bezier(.2,.8,.2,1); }
+.pool-seg span { font-size: 11px; font-weight: 700; color: #141413; }
+.pool-seg.s1 span, .pool-seg.s6 span { color: #fff; } /* dark text on the light hues, white on blue and green */
+.pool-empty { margin: auto; font-size: 12px; color: var(--muted); }
+.s1 { background: var(--s1); } .s2 { background: var(--s2); } .s3 { background: var(--s3); } .s4 { background: var(--s4); } .s5 { background: var(--s5); } .s6 { background: var(--s6); }
+.pool-legend { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 16px; }
+.pool-legend li { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
+.pool-legend li.zero { opacity: .5; }
+.pool-legend .sw { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.pool-legend .pl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pool-legend b { margin-left: auto; font-variant-numeric: tabular-nums; }
+.pl-live { font-size: 11px; color: var(--ok); font-weight: 600; }
+@media (max-width: 760px) { .meters { grid-template-columns: 1fr; } .pool-legend { grid-template-columns: 1fr 1fr; } .meter-value b { font-size: 32px; } }
+@media (prefers-reduced-motion: reduce) { .pool-seg { transition: none; } }

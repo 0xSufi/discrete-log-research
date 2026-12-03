@@ -195,6 +195,7 @@
       time(e.at))) : [h("li", { class: "empty" }, "Nothing yet — start a worker from the Join tab.")]));
     $("overview-tasks").replaceChildren(...(tasks.length ? tasks.slice(0, 3).map(taskRow) : [h("p", { class: "muted" }, "No shared puzzles right now.")]));
     renderMission();
+    renderPower();
     renderWelcome();
     renderYou();
     const people = (state.community && state.community.people) || [];
@@ -213,6 +214,65 @@
     svg.innerHTML = `<circle cx="64" cy="64" r="${r}" class="ring-bg"/><circle cx="64" cy="64" r="${r}" class="ring-fg" stroke-dasharray="${(c * progress).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 64 64)"/>`;
     return [svg, h("div", { class: "ring-label" }, h("b", {}, label), h("span", {}, sub))];
   }
+  // live compute (home) ------------------------------------------------------------------------
+  const meters = { steps: { shown: 0, goal: 0 }, tok: { shown: 0, goal: 0 } };
+  let meterFrame = 0, meterLast = 0;
+  function animateMeters(now) {
+    const dt = meterLast ? Math.min(0.1, (now - meterLast) / 1000) : 0.016;
+    meterLast = now;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let moving = false;
+    for (const [key, m] of Object.entries(meters)) {
+      // glide in log space so 0 -> 3 billion still looks smooth
+      const a = Math.log10(1 + m.shown), b = Math.log10(1 + m.goal);
+      const next = still ? b : a + (b - a) * (1 - Math.exp(-dt * 3.5));
+      m.shown = 10 ** next - 1;
+      if (Math.abs(next - b) > 1e-3) moving = true; else m.shown = m.goal;
+      const node = document.querySelector(`[data-meter="${key}"]`);
+      if (node) node.textContent = key === "tok" ? (m.shown < 100 ? m.shown.toFixed(1) : int(m.shown)) : int(m.shown);
+    }
+    meterFrame = moving ? requestAnimationFrame(animateMeters) : 0;
+  }
+  function sparkline(tile, values) {
+    const svg = tile.querySelector(".spark");
+    const pts = values.length ? values : [0];
+    const max = Math.max(...pts, 1e-9);
+    const x = (i) => (pts.length === 1 ? 300 : (i * 300) / (pts.length - 1));
+    const y = (v) => 52 - (v / max) * 46;
+    const line = pts.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+    svg.querySelector(".spark-line").setAttribute("d", line);
+    svg.querySelector(".spark-area").setAttribute("d", `${line} L300,56 L0,56 Z`);
+    const dot = tile.querySelector(".spark-dot"); // HTML, so it stays round while the SVG stretches
+    dot.style.left = `${(x(pts.length - 1) / 300) * 100}%`;
+    dot.style.top = `${(y(pts.at(-1)) / 56) * 100}%`;
+    svg.setAttribute("aria-label", `last ${pts.length} samples, peak ${int(max)}`);
+  }
+  function renderPower() {
+    const p = state.community && state.community.power;
+    if (!p) return;
+    meters.steps.goal = p.steps_per_s || 0;
+    meters.tok.goal = p.tokens_per_s || 0;
+    if (!meterFrame) { meterLast = 0; meterFrame = requestAnimationFrame(animateMeters); }
+    const live = p.walkers_live + p.models_live;
+    $("power-live").classList.toggle("on", live > 0);
+    $("power-live-text").textContent = live ? `${int(live)} live` : "idle";
+    $("meter-steps-sub").textContent = p.walkers_live ? `${int(p.walkers_live)} device${p.walkers_live === 1 ? "" : "s"} walked in the last minute` : "No walker running · open Contribute → Pro";
+    $("meter-tok-sub").textContent = p.models_live ? `${int(p.models_live)} model${p.models_live === 1 ? "" : "s"} reporting · measured by their workers` : "No model reporting its speed";
+    sparkline($("meter-steps"), p.history.map((s) => s.steps_per_s));
+    sparkline($("meter-tok"), p.history.map((s) => s.tokens_per_s));
+    const pool = p.pool;
+    const total = pool.reduce((n, g) => n + g.devices, 0);
+    $("pool-total").textContent = total ? `${int(total)} device${total === 1 ? "" : "s"} active in the last ${p.pool_window_days} days` : "";
+    const bar = $("pool-bar");
+    bar.setAttribute("aria-label", total ? pool.filter((g) => g.devices).map((g) => `${g.label}: ${g.devices}`).join(", ") : "No devices yet");
+    bar.replaceChildren(...(total ? pool.map((g, i) => g.devices ? h("div", { class: `pool-seg s${i + 1}`, style: `flex-grow:${g.devices}`, title: `${g.label}: ${int(g.devices)} (${int(g.live)} live now)` },
+      g.devices / total >= 0.12 ? h("span", {}, `${Math.round((100 * g.devices) / total)}%`) : null) : null)
+      : [h("div", { class: "pool-empty" }, "No hardware has joined yet")]));
+    $("pool-legend").replaceChildren(...pool.map((g, i) => h("li", { class: g.devices ? "" : "zero" },
+      h("span", { class: `sw s${i + 1}` }), h("span", { class: "pl-name" }, g.label),
+      h("b", {}, int(g.devices)), g.live ? h("span", { class: "pl-live" }, `${int(g.live)} live`) : null)));
+  }
+
   function renderMission() {
     const m = state.community && state.community.mission;
     if (!m) return;
