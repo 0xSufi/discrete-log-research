@@ -1,0 +1,9 @@
+.git
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+data
+lean/.lake
+**/*.egg-info
+.dlog-worker.json

@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.coverage
+htmlcov/
+uv.lock
+
+# Runtime state: databases, results, worker credentials
+data/
+*.db
+*.db-shm
+*.db-wal
+.dlog-worker.json
+.dlog-text-worker.json
+
+# Lean build output and fetched packages
+lean/.lake/
+
+# Local secrets for deploy scripts
+deploy/*.env
+*.key
+*.token
