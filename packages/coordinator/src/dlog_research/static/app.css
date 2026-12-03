@@ -717,3 +717,9 @@ a.task:hover { background: var(--surface-2); }
 @media (max-width: 900px) { .docs { grid-template-columns: 1fr; } .docs-toc { position: static; } .docs-flow { grid-template-columns: 1fr 1fr; } }
 .docs-body section { display: block; }
 .docs-body h3 { margin-top: 22px; }
+
+/* footer */
+.site-foot { border-top: 1px solid var(--border); margin-top: 40px; }
+.site-foot-inner { max-width: 1240px; margin: 0 auto; padding: 16px 20px 24px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.site-foot .commit { font-family: var(--mono); font-size: 12px; padding: 1px 6px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text); text-decoration: none; }
+.site-foot a.commit[href]:hover { border-color: var(--accent); color: var(--accent); }

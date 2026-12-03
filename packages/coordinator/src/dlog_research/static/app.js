@@ -152,6 +152,21 @@
     requestAnimationFrame(() => (target ? target.scrollIntoView({ behavior: "smooth", block: "start" }) : window.scrollTo({ top: 0 })));
   }
 
+  // footer: the repository's latest commit, refreshed every 5 minutes
+  async function loadBuild() {
+    try {
+      const v = await getJSON("/api/version");
+      if (!v.sha) return;
+      const link = $("build-commit");
+      link.textContent = v.short;
+      link.title = `${v.sha}\n${v.subject || ""}`;
+      if (v.url) link.href = v.url; else link.removeAttribute("href");
+      $("build-when").textContent = v.date ? `· ${ago(v.date)}` : "";
+      $("build-when").title = v.date ? new Date(v.date).toLocaleString() : "";
+      $("build").hidden = false;
+    } catch { /* footer is cosmetic */ }
+  }
+
   function applyRoute() {
     const { view, id, query } = route();
     const known = ["overview", "conjectures", "rho", "solver", "proofs", "leaderboard", "join", "docs", "admin"];
@@ -1816,6 +1831,8 @@
     window.addEventListener("hashchange", applyRoute);
     updateJoin();
     initTheme();
+    loadBuild();
+    setInterval(loadBuild, 5 * 60 * 1000);
     initContribute();
     initAdmin();
     applyRoute();

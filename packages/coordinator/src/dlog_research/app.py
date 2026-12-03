@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from .analytics import Analytics, classify_path
+from .version import VersionInfo
 from .admin import AdminError, AdminService
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -37,6 +38,7 @@ def create_app(database_path: str | None = None, service: ResearchService | None
     admin = AdminService(research)
     research.admin = admin
     analytics = Analytics(research.db)
+    version = VersionInfo()
     app = FastAPI(
         title="Discrete-log research coordinator",
         summary="Distributed, independently verified discrete-log algorithm research",
@@ -318,6 +320,10 @@ def create_app(database_path: str | None = None, service: ResearchService | None
         return Response(status_code=405, headers={"Allow": "POST"})
 
     # ----------------------------------------------------------------- administration
+    @app.get("/api/version")
+    def get_version() -> dict[str, Any]:
+        return version.get()
+
     @app.get("/api/admin/analytics")
     def admin_analytics(ip: Annotated[str, Depends(require_admin)], days: int = 30) -> dict[str, Any]:
         return analytics.report(days)
