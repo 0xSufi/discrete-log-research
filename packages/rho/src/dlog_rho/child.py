@@ -11,7 +11,10 @@ oracle* for the order-``q`` subgroup of ``Z_p^*``:
 * ``G.ops()`` – operations used so far.
 
 Elements are integers, so candidates may hash/compare/partition them freely.  The modulus ``p`` is
-not exposed.  The child reports per-case operation counts, wall time and correctness.
+not exposed.  Cases with ``"kind": "secp256k1"`` use an elliptic-curve oracle instead (group order
+``N`` hardcoded, elements are encoded points, ``mul`` is a point addition, ``inv`` a negation);
+correctness there is ``encode(answer * G) == h``.  The child reports per-case operation counts,
+wall time and correctness.
 """
 from __future__ import annotations
 
@@ -29,6 +32,55 @@ def pow_cost(e: int) -> int:
     if e <= 1:
         return 0
     return e.bit_length() - 1 + bin(e).count("1") - 1
+
+
+def load_secp():
+    """Load the mounted sibling secp256k1.py (also works inside the Docker sandbox)."""
+    spec = importlib.util.spec_from_file_location("secp256k1_ref", Path(__file__).with_name("secp256k1.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def make_ec_group(seed: int, secp):
+    """Counting generic-group oracle for secp256k1; elements are encoded point integers."""
+    counter = [0]
+
+    def mul(a: int, b: int) -> int:
+        counter[0] += 1
+        return secp.encode(secp.add(secp.decode(a), secp.decode(b)))
+
+    def sqr(a: int) -> int:
+        counter[0] += 1
+        point = secp.decode(a)
+        return secp.encode(secp.add(point, point))
+
+    def gpow(a: int, e: int) -> int:
+        e %= secp.N
+        counter[0] += pow_cost(e)
+        return secp.encode(secp.mul_scalar(e, secp.decode(a)))
+
+    def inv(a: int) -> int:
+        counter[0] += 1  # negation is cheap on a curve; unlike Z_p* it is not a pow
+        point = secp.decode(a)
+        return secp.encode(None if point is None else (point[0], -point[1] % secp.P))
+
+    def ops() -> int:
+        return counter[0]
+
+    class Group:
+        __slots__ = ()
+        order = secp.N
+        identity = 0
+
+    group = Group()
+    Group.mul = staticmethod(mul)
+    Group.sqr = staticmethod(sqr)
+    Group.pow = staticmethod(gpow)
+    Group.inv = staticmethod(inv)
+    Group.ops = staticmethod(ops)
+    Group.seed = seed
+    return group, counter
 
 
 def make_group(p: int, q: int, seed: int):
@@ -97,18 +149,32 @@ def main() -> None:
         raise ValueError("invalid case list")
     output = LimitedOutput()
     details = []
+    secp = None
     with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
         spec = importlib.util.spec_from_file_location("candidate_solver", solver_path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         solve = getattr(module, "solve")
         for case in cases:
-            p, q, g, h = int(case["p"]), int(case["q"]), int(case["g"]), int(case["h"])
-            group, counter = make_group(p, q, int(case["seed"]))
-            started = time.perf_counter()
-            answer = solve(group, g, h)
-            elapsed = time.perf_counter() - started
-            correct = isinstance(answer, int) and not isinstance(answer, bool) and pow(g, answer % q, p) == h
+            g, h = int(case["g"]), int(case["h"])
+            if case.get("kind") == "secp256k1":
+                if secp is None:
+                    secp = load_secp()
+                q = secp.N
+                group, counter = make_ec_group(int(case["seed"]), secp)
+                started = time.perf_counter()
+                answer = solve(group, g, h)
+                elapsed = time.perf_counter() - started
+                correct = (isinstance(answer, int) and not isinstance(answer, bool)
+                           and secp.encode(secp.mul_scalar(answer % q)) == h)
+            else:
+                p, q = int(case["p"]), int(case["q"])
+                group, counter = make_group(p, q, int(case["seed"]))
+                started = time.perf_counter()
+                answer = solve(group, g, h)
+                elapsed = time.perf_counter() - started
+                correct = (isinstance(answer, int) and not isinstance(answer, bool)
+                           and pow(g, answer % q, p) == h)
             details.append({"id": case["id"], "correct": correct, "ops": counter[0],
                             "ms": round(elapsed * 1000, 3)})
     correct = sum(item["correct"] for item in details)
