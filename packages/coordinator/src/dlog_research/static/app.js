@@ -273,6 +273,20 @@
       h("b", {}, int(g.devices)), g.live ? h("span", { class: "pl-live" }, `${int(g.live)} live`) : null)));
   }
 
+  // theme: system / light / dark, remembered per browser -----------------------------------------
+  function applyTheme(choice) {
+    const root = document.documentElement;
+    if (choice === "light" || choice === "dark") root.dataset.theme = choice; else delete root.dataset.theme;
+    try { if (choice === "system") localStorage.removeItem("dlog.theme"); else localStorage.setItem("dlog.theme", choice); } catch { /* private mode */ }
+    for (const b of document.querySelectorAll("[data-theme-choice]")) b.setAttribute("aria-pressed", String(b.dataset.themeChoice === choice));
+  }
+  function initTheme() {
+    let saved = "system";
+    try { saved = localStorage.getItem("dlog.theme") || "system"; } catch { /* private mode */ }
+    applyTheme(saved);
+    for (const b of document.querySelectorAll("[data-theme-choice]")) b.addEventListener("click", () => applyTheme(b.dataset.themeChoice));
+  }
+
   function renderMission() {
     const m = state.community && state.community.mission;
     if (!m) return;
@@ -1314,6 +1328,7 @@
     for (const button of document.querySelectorAll("[data-copy]")) button.addEventListener("click", () => copy($(button.dataset.copy).textContent.replace(/ \\\n\s+/g, " ")));
     window.addEventListener("hashchange", applyRoute);
     updateJoin();
+    initTheme();
     initContribute();
     initAdmin();
     applyRoute();
