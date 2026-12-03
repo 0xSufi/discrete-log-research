@@ -964,11 +964,12 @@
       showTaskProgress(task);
       walker.walks[task.id] = walker.walks[task.id] || await getJSON(`/api/rho/tasks/${task.id}/walk`);
       setWalkState("walking", "ok");
-      const duty = Number($("walk-cpu").value) || 0.25;
+      const duty = power.duty();
       const batch = await runBatch(task, walker.walks[task.id], duty >= 1 ? 8 : 2);
       if (!walker.running) return;
       walker.steps += batch.steps;
       $("walk-rate").textContent = rate(batch.steps / (batch.ms / 1000), "steps");
+      walker.busyRate = batch.steps / (batch.ms / 1000);
       if (!walker.rate) { walker.rate = Math.round(batch.steps / (batch.ms / 1000)); reportDevice(); }
       $("walk-steps").textContent = int(walker.steps);
       $("walk-steps").title = `${exact(walker.steps)} steps`;
@@ -990,6 +991,84 @@
       }
     }
   }
+  // power knob: duty cycle 5-100 %, with an animated speed readout ------------------------------
+  const power = (() => {
+    const MIN = 5, MAX = 100, START = -135, SWEEP = 270, CX = 60, CY = 60, R = 50;
+    const still = matchMedia("(prefers-reduced-motion: reduce)");
+    let value = Number(localStorage.getItem("dlog.walk.power")) || 25;
+    let shown = value, speedShown = 0, flowSpeed = 0, flowX = 0, last = 0, frame = 0;
+    const polar = (deg) => { const a = (deg - 90) * Math.PI / 180; return [CX + R * Math.cos(a), CY + R * Math.sin(a)]; };
+    const arc = (from, to) => {
+      const [x1, y1] = polar(from), [x2, y2] = polar(to);
+      return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${R} ${R} 0 ${to - from > 180 ? 1 : 0} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+    };
+    const name = (v) => (v >= 100 ? "Max" : v >= 70 ? "Turbo" : v >= 40 ? "Balanced" : "Eco");
+    const angleOf = (v) => START + SWEEP * (v - MIN) / (MAX - MIN);
+    function set(v, save = true) {
+      value = Math.round(Math.min(MAX, Math.max(MIN, v)));
+      const knob = $("power-knob");
+      knob.setAttribute("aria-valuenow", value);
+      knob.setAttribute("aria-valuetext", `${value}%, ${name(value)}`);
+      $("power-name").textContent = name(value);
+      for (const b of document.querySelectorAll("[data-power]")) b.classList.toggle("on", Number(b.dataset.power) === value);
+      if (save) localStorage.setItem("dlog.walk.power", value);
+      kick();
+    }
+    function target() { // average speed this setting gives: measured busy speed x share of time busy
+      return walker.busyRate ? walker.busyRate * value / 100 : 0;
+    }
+    function draw(now) {
+      const dt = last ? Math.min(0.1, (now - last) / 1000) : 0.016;
+      last = now;
+      const ease = (k) => 1 - Math.exp(-dt * k);
+      shown += (value - shown) * (still.matches ? 1 : ease(14));
+      const goal = target();
+      speedShown += (goal - speedShown) * (still.matches ? 1 : ease(5));
+      // stripes move faster with speed (log scale), dimly when idle
+      const wantFlow = (walker.running ? 1 : 0.25) * (12 + 26 * Math.log10(1 + (goal || value * 1e4)) * value / 100);
+      flowSpeed += (wantFlow - flowSpeed) * ease(3);
+      if (!still.matches) flowX = (flowX + flowSpeed * dt) % 320; // multiple of the 32px stripe period: no visible jump
+      $("knob-fill").setAttribute("d", arc(START, Math.max(START + 0.01, angleOf(shown))));
+      $("knob-pointer").setAttribute("transform", `rotate(${angleOf(shown).toFixed(2)} 60 60)`);
+      $("power-value").textContent = `${Math.round(shown)}%`;
+      $("power-speed").textContent = goal ? int(speedShown) : "—";
+      $("power-hint").textContent = !walker.busyRate ? "Start to measure this device"
+        : `${walker.running ? "average while walking" : "expected average"} · ${walker.engine === "webgpu" ? "GPU" : "CPU"} at ${value}%`;
+      const flow = $("power-flow");
+      flow.style.setProperty("--flow-x", `${flowX.toFixed(1)}px`);
+      flow.style.setProperty("--flow-strength", (0.35 + 0.65 * value / 100).toFixed(3));
+      const settled = Math.abs(value - shown) < 0.05 && Math.abs(goal - speedShown) <= Math.max(1, goal * 1e-4);
+      frame = (settled && (still.matches || !document.querySelector("#pro-mode:not([hidden])"))) ? 0 : requestAnimationFrame(draw);
+    }
+    function kick() { if (!frame) { last = 0; frame = requestAnimationFrame(draw); } }
+    function init() {
+      $("knob-track").setAttribute("d", arc(START, START + SWEEP));
+      const knob = $("power-knob");
+      const fromPointer = (event) => {
+        const box = knob.getBoundingClientRect();
+        let deg = Math.atan2(event.clientX - (box.left + box.width / 2), -(event.clientY - (box.top + box.height / 2))) * 180 / Math.PI;
+        if (deg > 135 && deg <= 180) deg = 135; else if (deg < -135) deg = -135; // dead zone at the bottom
+        set(MIN + (MAX - MIN) * (deg - START) / SWEEP);
+      };
+      knob.addEventListener("pointerdown", (event) => { knob.setPointerCapture(event.pointerId); knob.classList.add("grab"); fromPointer(event); });
+      knob.addEventListener("pointermove", (event) => { if (knob.hasPointerCapture(event.pointerId)) fromPointer(event); });
+      const release = (event) => { knob.classList.remove("grab"); if (knob.hasPointerCapture(event.pointerId)) knob.releasePointerCapture(event.pointerId); };
+      knob.addEventListener("pointerup", release);
+      knob.addEventListener("pointercancel", release);
+      knob.addEventListener("wheel", (event) => { event.preventDefault(); set(value + (event.deltaY < 0 ? 5 : -5)); }, { passive: false });
+      knob.addEventListener("keydown", (event) => {
+        const step = { ArrowUp: 5, ArrowRight: 5, ArrowDown: -5, ArrowLeft: -5, PageUp: 25, PageDown: -25 }[event.key];
+        if (step) { event.preventDefault(); set(value + step); }
+        else if (event.key === "Home") { event.preventDefault(); set(MIN); }
+        else if (event.key === "End") { event.preventDefault(); set(MAX); }
+      });
+      for (const b of document.querySelectorAll("[data-power]")) b.addEventListener("click", () => set(Number(b.dataset.power)));
+      set(value, false);
+      setInterval(() => { if (walker.running || frame === 0) kick(); }, 500); // keep the flow alive while walking
+    }
+    return { init, duty: () => value / 100, kick };
+  })();
+
   function startWalking() {
     walker.running = true;
     $("walk-toggle").textContent = "Stop";
@@ -1132,9 +1211,7 @@
     $("share-device").checked = localStorage.getItem("dlog.share.device") !== "0";
     $("device-summary").textContent = describeDevice(deviceInfo());
     $("share-device").addEventListener("change", reportDevice);
-    const cpu = $("walk-cpu");
-    cpu.value = localStorage.getItem("dlog.walk.cpu") || "0.25";
-    cpu.addEventListener("change", () => localStorage.setItem("dlog.walk.cpu", cpu.value));
+    power.init();
     $("welcome-close").addEventListener("click", dismissWelcome);
     $("welcome-later").addEventListener("click", dismissWelcome);
     $("walk-toggle").addEventListener("click", () => { if (walker.running) stopWalking(); else startWalking(); });

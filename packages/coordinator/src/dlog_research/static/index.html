@@ -286,12 +286,25 @@
           <p class="small" id="walk-message"></p>
           <div class="walk-controls">
             <button type="button" class="btn" id="walk-toggle">Start contributing</button>
-            <label class="cpu">Power
-              <select id="walk-cpu">
-                <option value="0.25">Low: busy ¼ of the time</option>
-                <option value="0.5">Medium: busy ½ of the time</option>
-                <option value="1">Full: as fast as possible</option>
-              </select></label>
+            <div class="power" id="power">
+              <div class="knob" id="power-knob" role="slider" tabindex="0" aria-label="Power" aria-valuemin="5" aria-valuemax="100" aria-valuenow="25" aria-valuetext="25%, Eco">
+                <svg viewBox="0 0 120 120" aria-hidden="true">
+                  <defs><linearGradient id="knob-grad" x1="0" y1="1" x2="1" y2="0"><stop offset="0" class="kg-a"/><stop offset="1" class="kg-b"/></linearGradient></defs>
+                  <path class="knob-track" id="knob-track"/>
+                  <path class="knob-fill" id="knob-fill"/>
+                  <circle class="knob-face" cx="60" cy="60" r="34"/>
+                  <line class="knob-pointer" id="knob-pointer" x1="60" y1="60" x2="60" y2="34"/>
+                </svg>
+                <span class="knob-value" id="power-value">25%</span>
+              </div>
+              <div class="power-readout">
+                <div class="power-name"><span id="power-name">Eco</span><span class="power-presets" role="group" aria-label="Presets">
+                  <button type="button" data-power="25">Eco</button><button type="button" data-power="50">Balanced</button><button type="button" data-power="100">Max</button></span></div>
+                <div class="power-speed"><b id="power-speed">—</b> <span id="power-unit">steps/s</span></div>
+                <div class="power-flow" id="power-flow" aria-hidden="true"><span></span></div>
+                <div class="power-hint" id="power-hint">Start to measure this device</div>
+              </div>
+            </div>
           </div>
           <p class="muted small" id="walk-note">Uses WebGPU (Chrome, Edge, recent Safari and Firefox). Without it, the walk runs on one CPU core instead. It stops when you close this page.</p>
         </div>
