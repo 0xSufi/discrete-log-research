@@ -1,0 +1,156 @@
+"""Generate Lean statements for surviving conjectures and check proofs with Lake."""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import threading
+import subprocess
+import tempfile
+from pathlib import Path
+
+from .falsify import instances
+from .quantities import LEAN_MAX_N, LEAN_QUANTITY
+from .field import MODULI
+from .quantities import lean_fb, lean_int_expr, resolve_k
+
+def _find_lean_dir() -> Path:
+    """DLOG_LEAN_DIR, else the `lean/` project of the source checkout this package lives in."""
+    if os.getenv("DLOG_LEAN_DIR"):
+        return Path(os.environ["DLOG_LEAN_DIR"])
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "lean" / "lakefile.lean").exists():
+            return parent / "lean"
+    return Path.cwd() / "lean"
+
+
+LEAN_DIR = _find_lean_dir()
+LEAN_REL = {"==": "=", "<=": "≤", ">=": "≥", "<": "<", ">": ">"}
+FORBIDDEN = re.compile(r"\b(sorry|admit|axiom|native_decide_unsafe|implemented_by|extern|unsafe|opaque|macro|elab|syntax|open\s+private|set_option\s+debug|#exit|run_cmd|run_tac)\b")
+
+
+def lean_supported(conj: dict) -> bool:
+    return conj["quantity"] in LEAN_QUANTITY
+
+
+def lean_instances(conj: dict) -> list[tuple[int, dict, dict | None]]:
+    limit = LEAN_MAX_N[conj["quantity"]]
+    return [inst for inst in instances(conj) if inst[0] <= limit]
+
+
+def statement(conj: dict) -> str | None:
+    """The Lean proposition: conjunction over all Lean-evaluable instances (n ≤ LEAN_MAX_N)."""
+    if not lean_supported(conj):
+        return None
+    insts = lean_instances(conj)
+    if not insts:
+        return None
+    fn = LEAN_QUANTITY[conj["quantity"]]
+    rel = LEAN_REL[conj["relation"]]
+    parts = []
+    for n, fb, rhs_fb in insts:
+        f = MODULI[n]
+        lhs = f"(({fn} {n} {f} {conj['B']} {lean_fb(fb, n)} : ℕ) : ℤ)"
+        if rhs_fb is None:
+            rhs = lean_int_expr(conj["rhs"]["expr"], {"n": n, "k": resolve_k(fb, n)})
+        else:
+            rhs = f"(({fn} {n} {f} {conj['B']} {lean_fb(rhs_fb, n)} : ℕ) : ℤ)"
+        parts.append(f"{lhs} {rel} {rhs}")
+    return " ∧\n    ".join(parts)
+
+
+def theorem_name(conj: dict) -> str:
+    digest = hashlib.sha256(repr(sorted(conj.items())).encode()).hexdigest()[:10]
+    return f"conj_{digest}"
+
+
+def render(conj: dict, proof: str) -> str:
+    name = theorem_name(conj)
+    lo, hi = conj["n_range"]
+    insts = lean_instances(conj)
+    covered = sorted({n for n, _, _ in insts})
+    comment = (conj["title"] + "\n\n" + conj["statement"]).replace("-/", "- /")
+    return (
+        "import Semaev.Finite\n\nopen Semaev.Finite\n\n"
+        f"/-- {comment}\n\nMachine statement: instances n ∈ {covered} of the conjecture's range "
+        f"[{lo}, {hi}] (B = {conj['B']}). -/\n"
+        f"theorem {name} :\n    {statement(conj)} := by\n  {proof.strip()}\n\n"
+        f"#print axioms {name}\n"
+    )
+
+
+# Proofs come from untrusted workers and are compiled on the coordinator, so they are checked
+# against an allowlist (a blocklist cannot stop `#eval IO.Process.run …` on a new line). Conjecture
+# statements are finite evaluations, so structural tactics plus decision procedures suffice.
+# No identifiers, strings, `#` commands or attributes can appear.
+PROOF_TOKEN = re.compile(
+    r"\s+|refine|constructor|and_intros|exact|rfl|decide|native_decide|norm_num|simp_arith|simp|omega|"
+    r"first|all_goals|any_goals|repeat|\+kernel|set_option|maxHeartbeats|maxRecDepth|in(?![\w])|\d{1,8}|"
+    r"\?_|⟨|⟩|,|<;>|·|\||\(|\)")
+
+
+def proof_is_admissible(proof: str) -> str | None:
+    if len(proof) > 2000:
+        return "proof too long"
+    if FORBIDDEN.search(proof):
+        return "proof uses a forbidden keyword"
+    position = 0
+    while position < len(proof):
+        match = PROOF_TOKEN.match(proof, position)
+        if not match or match.end() == position:
+            return f"proof uses something outside the allowed tactics near {proof[position:position + 20]!r}"
+        position = match.end()
+    lines = proof.strip().splitlines()
+    if any(line and not line[0].isspace() for line in lines[1:]):
+        return "every line after the first must be indented"
+    return None
+
+
+_LEAN_SLOT = threading.BoundedSemaphore(int(os.getenv("DLOG_LEAN_CONCURRENCY", "1")))
+
+
+def lake_check(text: str, timeout: float = 600) -> dict:
+    """Compile a standalone file against the Semaev library; one Lean process at a time per process
+    (a public coordinator must not be made to run dozens of Lean builds at once)."""
+    with _LEAN_SLOT:
+        return _lake_check(text, timeout)
+
+
+def lean_available() -> bool:
+    """True when `lake` is installed and the Semaev library in LEAN_DIR has been built."""
+    lake = shutil.which("lake") or str(Path.home() / ".elan" / "bin" / "lake")
+    return Path(lake).exists() and (LEAN_DIR / ".lake" / "build").is_dir()
+
+
+def _lake_check(text: str, timeout: float = 600) -> dict:  # noqa: C901
+    """Compile a standalone file against the Semaev library; reject any admitted goal."""
+    if not lean_available():
+        return {"ok": False, "axioms": [], "output": f"Lean project not built at {LEAN_DIR}"}
+    with tempfile.NamedTemporaryFile("w", suffix=".lean", dir=LEAN_DIR / ".lake", delete=False) as stream:
+        stream.write(text)
+        path = Path(stream.name)
+    env = {**os.environ, "PATH": f"{Path.home() / '.elan' / 'bin'}:{os.environ.get('PATH', '')}"}
+    try:
+        process = subprocess.run(["lake", "env", "lean", str(path)], cwd=LEAN_DIR, capture_output=True,
+                                 text=True, timeout=timeout, env=env)
+        output = (process.stdout + process.stderr)[-6000:]
+        found = re.findall(r"depends on axioms: \[([^\]]*)\]", output)
+        axioms = [a.strip() for a in found[0].split(",")] if found else []
+        bad = [a for a in axioms if a not in STANDARD_AXIOMS and not NATIVE_AXIOM.search(a)]
+        ok = (process.returncode == 0 and bool(found) and not bad and "sorry" not in output
+              and ": error" not in output)
+        return {"ok": ok, "returncode": process.returncode, "output": output, "axioms": axioms,
+                "uses_native": any(NATIVE_AXIOM.search(a) for a in axioms), "rejected_axioms": bad}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "returncode": None, "output": f"lake check exceeded {timeout:g}s", "axioms": []}
+    finally:
+        path.unlink(missing_ok=True)
+
+
+STANDARD_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
+# `native_decide` (Lean ≥ 4.2x) records the compiled evaluation as a per-theorem auxiliary axiom
+# `<thm>._native.native_decide.ax_*` (it plays the role of `Lean.ofReduceBool`): trusted compiler.
+NATIVE_AXIOM = re.compile(r"\._native\.native_decide\.ax_\d+(_\d+)*$")
+# (tactic, timeout seconds): kernel-checked evaluation first, compiled evaluation second
+PORTFOLIO = (("decide +kernel", 90), ("native_decide", 600))

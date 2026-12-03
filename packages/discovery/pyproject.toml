@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dlog-discovery"
+description = "Machine-checkable conjectures about index calculus: falsifier and Lean proof generator"
+readme = "README.md"
+version = "0.1.0"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["dlog-algebra", "httpx>=0.27,<1"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+dlog_discovery = ["*.md"]

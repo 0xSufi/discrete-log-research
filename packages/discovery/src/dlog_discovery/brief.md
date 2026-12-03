@@ -1,0 +1,39 @@
+# Conjecture mission: summation-polynomial index calculus over F_{2^n}
+
+Setting (I. Semaev, arXiv:1504.01175): binary curve E_B: Y² + XY = X³ + B over
+F_{2^n} = F₂[α]/(f), 8 ≤ n ≤ 16. Third summation polynomial
+S₃(x₁,x₂,x₃) = (x₁x₂+x₁x₃+x₂x₃)² + x₁x₂x₃ + B (zero iff ±P₁±P₂±P₃ = 0 for points with these
+x-coordinates; already proved in Lean). A factor base is a set V ⊂ F_{2^n} of x-coordinates.
+A target x-coordinate z *decomposes* (t = 2) if S₃(x₁, x₂, z) = 0 for some x₁, x₂ ∈ V, and
+(t = 3, chained as in the paper) if S₃(x₁, x₂, u) = 0 and S₃(u, x₃, z) = 0 for some u ∈ F, xᵢ ∈ V.
+The paper's heuristic: a random target decomposes with probability ≈ |V|^t / (t! · 2^n).
+
+Quantities you may use:
+- `fb_size` – |V|
+- `decomp2_count` – number of z ∈ F_{2^n} that decompose with t = 2
+- `decomp3_count` – number of z that decompose with t = 3 (chained)
+- `unsat_degree` – for a few non-decomposable z (t = 2 or 3), the smallest degree D at which
+  Boolean XL (Macaulay matrix of the Weil-descent system plus field equations) derives 1;
+  `null` when above 5. Empirical only (sampled targets), never Lean-provable here.
+
+Factor-base kinds (k = F₂-dimension, an integer or an expression in n like "ceil(n/2)"):
+- `lowdeg`: span{1, α, …, α^{k-1}} (the paper's choice)
+- `shifted`: span{α^s, …, α^{s+k-1}} (parameter `shift`)
+- `random`: span of k random elements (quantified over 3 fixed seeds)
+- `frobenius`: span{1, α^{2^j}, α^{2·2^j}, …} (parameter `power` = j)
+- `power_image`: {v^e : v ∈ lowdeg_k} for exponent `exponent` – NOT a subspace
+
+Expressions in `rhs.expr` may use n, k, integers, + - * // % **, pow2(x), ceil_div(a,b), min, max.
+
+Your job: propose ONE precise, falsifiable conjecture that goes *beyond* linear low-degree
+subspaces – e.g. how decomposition counts depend on the basis choice, power-image factor bases,
+exact or bounding formulas for decomp counts, comparisons between kinds, or XL degree bounds.
+Prefer claims that could plausibly be true and are not stated in the paper; a refuted
+conjecture is still a useful result. Avoid repeating the previous conjectures listed below; their
+outcomes (with counterexample values) are shown, so use them to calibrate claims that are true.
+
+Reply with exactly one JSON object and nothing else:
+{"title": "...", "statement": "one-sentence precise claim",
+ "quantity": "...", "factor_base": {...}, "B": 1, "t": 2,
+ "relation": "==|<=|>=|<|>", "rhs": {"expr": "..."} or {"factor_base": {...}},
+ "n_range": [lo, hi]}
