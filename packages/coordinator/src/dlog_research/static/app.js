@@ -1426,7 +1426,8 @@
       h("b", {}, m.name), h("span", { class: "size-pill" }, m.params), h("span", { class: "llm-mem" }, m.cpu ? `${m.size} GB download · CPU` : `~${m.gpu} GB GPU memory`), h("span", { class: "muted small" }, m.note))));
   }
   // Lite: searchable model list; sizes are the published parameter counts (total-Aactive for MoE)
-  const MODEL_CATALOG = [
+  // built-in fallback; replaced by the coordinator's daily copy of the model directory (/api/models)
+  let MODEL_CATALOG = [
     ["Anthropic", [["claude-opus-5-5", "Claude Opus 5.5"], ["claude-sonnet-5-5", "Claude Sonnet 5.5"], ["claude-haiku-5-5", "Claude Haiku 5.5"], ["claude-fable-5-2", "Claude Fable 5.2"]]],
     ["OpenAI", [["gpt-5", "GPT-5"], ["gpt-5-mini", "GPT-5 mini"], ["gpt-oss-120b", "gpt-oss-120b", "117B-A5.1B"], ["gpt-oss-20b", "gpt-oss-20b", "21B-A3.6B"]]],
     ["Google", [["gemini-2.5-pro", "Gemini 2.5 Pro"], ["gemini-2.5-flash", "Gemini 2.5 Flash"], ["gemma-3-27b", "Gemma 3 27B", "27B"], ["gemma-3-12b", "Gemma 3 12B", "12B"], ["gemma-3-4b", "Gemma 3 4B", "4B"]]],
@@ -1443,14 +1444,19 @@
     ["Zhipu", [["glm-4.5", "GLM-4.5", "355B-A32B"], ["glm-4.5-air", "GLM-4.5-Air", "106B-A12B"]]],
     ["MiniMax", [["minimax-m2", "MiniMax-M2", "230B-A10B"]]],
     ["Microsoft", [["phi-4", "Phi-4", "14B"], ["phi-4-mini", "Phi-4-mini", "3.8B"]]],
-  ].flatMap(([vendor, models]) => models.map(([id, name, size]) => ({ id, name, vendor, size: size || null })));
+  ].flatMap(([vendor, models]) => models.map(([id, name, size]) => ({ id, name, vendor, size: size || null, open: Boolean(size), popular: true })));
   function initModelCombo() {
     const input = $("model-input"), list = $("model-list"), form = $("mcp-form");
+    getJSON("/api/models").then((r) => {
+      if (r.models && r.models.length) MODEL_CATALOG = r.models;
+      const note = $("model-source");
+      if (note && r.updated) { note.textContent = `${r.models.length} models · updated ${ago(new Date(r.updated * 1000).toISOString())}`; note.title = r.source; }
+    }).catch(() => {});
     let active = -1, shown = [];
     const fill = (m) => {
       input.value = m.id;
       form.elements.params.value = m.size || "";
-      form.elements.params.placeholder = m.size ? "" : "not published by the vendor";
+      form.elements.params.placeholder = m.size ? "" : m.open ? "not listed: enter it if you know it" : "not published by the vendor";
       close();
     };
     const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); };
@@ -1463,7 +1469,14 @@
     const open = () => {
       const q = input.value.trim().toLowerCase();
       const words = q.split(/\s+/).filter(Boolean);
-      shown = MODEL_CATALOG.filter((m) => words.every((w) => `${m.name} ${m.id} ${m.vendor}`.toLowerCase().includes(w)));
+      // nothing typed: the major labs' current models; typing searches the whole directory
+      shown = words.length ? MODEL_CATALOG.filter((m) => words.every((w) => `${m.name} ${m.id} ${m.vendor}`.toLowerCase().includes(w)))
+        : MODEL_CATALOG.filter((m) => m.popular);
+      if (words.length) { // within each lab: exact name, then names containing the query as a word, newest first
+        const lab = new Map(); MODEL_CATALOG.forEach((m) => lab.has(m.vendor) || lab.set(m.vendor, lab.size));
+        const score = (m) => { const n = m.name.toLowerCase(); return n === q ? 0 : n.startsWith(q) || n.includes(` ${q}`) || n.endsWith(q) ? 1 : 2; };
+        shown.sort((a, b) => lab.get(a.vendor) - lab.get(b.vendor) || score(a) - score(b) || (b.created || 0) - (a.created || 0));
+      }
       const custom = q && !MODEL_CATALOG.some((m) => m.id === q) ? [{ id: input.value.trim(), name: `Use “${input.value.trim()}”`, vendor: "Other", size: null, custom: true }] : [];
       shown = [...shown, ...custom];
       const nodes = [];
@@ -1472,7 +1485,7 @@
         if (m.vendor !== vendor) { vendor = m.vendor; nodes.push(h("li", { class: "combo-group", role: "presentation" }, vendor)); }
         nodes.push(h("li", { id: `mo-${i}`, role: "option", "aria-selected": "false", class: m.custom ? "custom" : "",
           onmousedown: (e) => { e.preventDefault(); fill(m); } },
-          h("span", { class: "mo-name" }, m.name), h("span", { class: "mo-size" }, m.custom ? "" : m.size || "closed")));
+          h("span", { class: "mo-name" }, m.name), h("span", { class: "mo-size" }, m.custom ? "" : m.size || (m.open ? "open" : "closed"))));
       });
       list.replaceChildren(...(nodes.length ? nodes : [h("li", { class: "combo-empty" }, "No match")]));
       list.hidden = false; input.setAttribute("aria-expanded", "true");

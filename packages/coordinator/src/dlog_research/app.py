@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from .analytics import Analytics, classify_path
+from .model_catalog import ModelCatalog
 from .version import VersionInfo
 from .admin import AdminError, AdminService
 from fastapi import Depends, FastAPI, Request, Response
@@ -41,6 +42,8 @@ def create_app(database_path: str | None = None, service: ResearchService | None
     research.admin = admin
     analytics = Analytics(research.db)
     version = VersionInfo()
+    db_file = Path(research.db.path)
+    models = ModelCatalog(db_file.with_name(db_file.stem + ".models.json") if db_file.parent.exists() else None)
     app = FastAPI(
         title="Discrete-log research coordinator",
         summary="Distributed, independently verified discrete-log algorithm research",
@@ -343,6 +346,11 @@ def create_app(database_path: str | None = None, service: ResearchService | None
         return Response(status_code=405, headers={"Allow": "POST"})
 
     # ----------------------------------------------------------------- administration
+    @app.get("/api/models")
+    def get_models() -> dict[str, Any]:
+        """The picker's model list: current commercial and hosted open-weight models, refreshed daily."""
+        return models.get()
+
     @app.get("/api/version")
     def get_version() -> dict[str, Any]:
         return version.get()

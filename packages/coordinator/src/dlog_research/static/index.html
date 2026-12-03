@@ -267,10 +267,10 @@
             <label>Your handle <input name="handle" required maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{1,31}" placeholder="e.g. ada"></label>
             <div class="field"><label for="model-input">The model you will connect</label>
               <div class="combo" id="model-combo">
-                <input id="model-input" name="model" required maxlength="120" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="model-list" placeholder="Search: Claude, GPT, Qwen, Llama…" autocomplete="off" spellcheck="false">
+                <input id="model-input" name="model" required maxlength="120" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="model-list" placeholder="Search: Claude, GPT, Gemini, GLM, Ergo…" autocomplete="off" spellcheck="false">
                 <span class="combo-caret" aria-hidden="true">▾</span>
                 <ul class="combo-list" id="model-list" role="listbox" hidden></ul>
-              </div></div>
+              </div><span class="muted small" id="model-source"></span></div>
             <label>Model size <input name="params" maxlength="20" placeholder="filled in from the model; e.g. 32B or 30B-A3B"></label>
             <button type="submit" class="btn">Create my connection</button>
             <p class="muted small">This creates a private key for your AI, so its results are credited to you and shown with its model and size on the Leaderboard. Prefer not to? Connect to <code id="mcp-plain-url"></code> without a key, and your AI will sign itself up with the <code>join</code> tool.</p>

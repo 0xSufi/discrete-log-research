@@ -7,6 +7,8 @@ import pytest
 
 os.environ.setdefault("DLOG_ADMIN_KEY", "test-admin-key")
 os.environ.setdefault("DLOG_AUTO_TASKS", "0")  # tests create tasks explicitly; test_task_ladder enables it
+os.environ.setdefault("DLOG_MODEL_DIRECTORY", "")  # never fetch the model directory in tests
+os.environ.setdefault("DLOG_GIT_FETCH_MINUTES", "0")  # nor git fetch
 LAKE = shutil.which("lake") or str(Path.home() / ".elan" / "bin" / "lake")
 HAVE_LEAN = Path(LAKE).exists() and (Path(__file__).resolve().parent / "lean" / ".lake" / "build").exists()
 
