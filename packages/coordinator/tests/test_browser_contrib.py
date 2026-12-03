@@ -126,7 +126,7 @@ def test_live_power_counts_plausible_steps_only(app_client):
     power = app_client.get("/api/community").json()["power"]
     assert power["walkers_live"] == 1
     assert 0 < power["steps_per_s"] <= (1 + 1) * 8 * 16 / 60  # capped at what one point makes plausible
-    assert [g["key"] for g in power["pool"]][:2] == ["gpu_machine", "browser_gpu"]
+    assert [g["label"] for g in power["pool"]] == ["CPU only"]  # a browser that reported no GPU
     assert sum(g["devices"] for g in power["pool"]) >= 1
 
 
