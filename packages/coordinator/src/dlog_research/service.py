@@ -152,6 +152,10 @@ class ResearchService:
     def update_profile(self, worker: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         """Self-reported hardware/model description shown on profiles (display only; never scored)."""
         allowed = {key: profile[key] for key in ("hardware", "llm_meta", "device") if key in profile}
+        if "llm" in profile:  # the model a browser runs in the tab (credited on the leaderboard)
+            if not isinstance(profile["llm"], str) or not 1 <= len(profile["llm"].strip()) <= 120:
+                raise ServiceError(422, "llm must be a model name of 1-120 characters")
+            allowed["llm"] = profile["llm"].strip()
         if "throughput" in profile:  # live tokens/s of the worker's model, measured by the worker
             raw = profile["throughput"] if isinstance(profile["throughput"], dict) else {}
             try:

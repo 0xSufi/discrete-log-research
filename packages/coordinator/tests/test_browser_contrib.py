@@ -128,3 +128,25 @@ def test_live_power_counts_plausible_steps_only(app_client):
     assert 0 < power["steps_per_s"] <= (1 + 1) * 8 * 16 / 60  # capped at what one point makes plausible
     assert [g["key"] for g in power["pool"]][:2] == ["gpu_machine", "browser_gpu"]
     assert sum(g["devices"] for g in power["pool"]) >= 1
+
+
+def test_gpu_architecture_classification():
+    from dlog_research.social import gpu_architecture as arch
+
+    assert arch({"device": {"gpu": "NVIDIA GeForce RTX 5070 Ti"}}) == "Blackwell"
+    assert arch({"device": {"arch": "nvidia blackwell"}}) == "Blackwell"
+    assert arch({"hardware": {"gpus": [{"name": "NVIDIA A100-SXM4-80GB"}]}}) == "Ampere"
+    assert arch({"hardware": {"gpus": [{"name": "NVIDIA H100 80GB HBM3"}]}}) == "Hopper"
+    assert arch({"device": {"gpu": "NVIDIA GeForce RTX 4090"}}) == "Ada Lovelace"
+    assert arch({"device": {"gpu": "Apple M3 Pro"}}) == "Apple silicon"
+    assert arch({"device": {"gpu": "AMD Radeon RX 7900 XTX"}}) == "RDNA 3"
+    assert arch({"device": {"gpu": "SwiftShader Device"}}) == "CPU only"
+    assert arch({"hardware": {"kind": "workstation"}}) == "CPU only"
+
+
+def test_browser_may_name_its_model(app_client):
+    token = _token(app_client, "tab-model")
+    ok = app_client.post("/api/workers/profile", json={"llm": "Qwen3.5-2B"}, headers={"Authorization": f"Bearer {token}"})
+    assert ok.status_code == 200
+    bad = app_client.post("/api/workers/profile", json={"llm": ""}, headers={"Authorization": f"Bearer {token}"})
+    assert bad.status_code == 422

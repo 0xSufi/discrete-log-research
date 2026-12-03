@@ -226,24 +226,42 @@ def _speed(entry: dict[str, Any] | None) -> dict[str, Any] | None:
             "measured_at": datetime.fromtimestamp(measured, timezone.utc).isoformat() if measured else None}
 
 
-POOL = (  # fixed order = fixed colour slot
-    ("gpu_machine", "GPU machines"), ("browser_gpu", "Browsers on a GPU"), ("cpu_machine", "CPU machines"),
-    ("browser_cpu", "Browsers on a CPU"), ("mobile", "Phones & tablets"), ("mcp", "AI apps (MCP)"),
+ARCHITECTURES = (  # (label, pattern on "vendor architecture name"), first match wins
+    ("Blackwell", r"blackwell|rtx\s*50\d\d|\bgb?200\b|\bb100\b|rtx pro \d+ blackwell"),
+    ("Hopper", r"hopper|\bgh?200\b|\bh100\b|\bh800\b|\bh20\b"),
+    ("Ada Lovelace", r"lovelace|\bada\b|rtx\s*40\d\d|\bl40s?\b|\bl4\b|rtx \d+ ada"),
+    ("Ampere", r"ampere|rtx\s*30\d\d|\ba100\b|\ba10g?\b|\ba30\b|\ba40\b|rtx a\d{4}|\ba\d{4}\b"),
+    ("Turing", r"turing|rtx\s*20\d\d|gtx\s*16\d\d|\bt4\b|quadro rtx|titan rtx"),
+    ("Volta", r"volta|\bv100\b|titan v\b"),
+    ("Pascal", r"pascal|gtx\s*10\d\d|\bp100\b|\bp40\b|\bp4\b|titan x"),
+    ("Older NVIDIA", r"maxwell|kepler|tesla k\d|gtx\s*9\d\d|gtx\s*7\d\d"),
+    ("RDNA 4", r"rdna-?4|rx\s*9\d{3}"),
+    ("RDNA 3", r"rdna-?3|rx\s*7\d{3}|radeon 7[0-9]0m|radeon 8[0-9]0m|780m|890m"),
+    ("RDNA 2", r"rdna-?2|rx\s*6\d{3}|radeon 6[0-9]0m|steam deck"),
+    ("RDNA", r"\brdna\b|rx\s*5\d{3}"),
+    ("CDNA", r"cdna|\bmi\d{3}"),
+    ("Apple silicon", r"apple|\bm[1-5]\b|metal-3|common-3"),
+    ("Intel Arc / Xe", r"\barc\b|xe-?hpg|xe-?lpg|xe2|battlemage|alchemist|lunar lake"),
+    ("Intel integrated", r"intel|uhd|iris|gen-1[12]"),
+    ("Mobile GPU", r"adreno|mali|powervr|immortalis|xclipse"),
 )
+POOL_SLICES = 6  # the five largest architectures, then "Other"
 
 
-def _pool_kind(caps: dict[str, Any]) -> str | None:
-    if caps.get("mode") == "mcp":
-        return "mcp"
-    if caps.get("hardware"):
-        return "gpu_machine" if caps["hardware"].get("kind") in ("gpu", "gpu-cluster") else "cpu_machine"
-    device = caps.get("device")
-    if device or caps.get("mode") == "browser":
-        device = device or {}
-        if device.get("kind") in ("phone", "tablet"):
-            return "mobile"
-        return "browser_gpu" if device.get("engine") == "webgpu" else "browser_cpu"
-    return None
+def gpu_architecture(caps: dict[str, Any]) -> str:
+    """Coarse GPU architecture of one worker, from what it reported; "CPU only" when it has no GPU."""
+    hints = []
+    hw = caps.get("hardware") or {}
+    hints += [g.get("name") or "" for g in hw.get("gpus") or []]
+    device = caps.get("device") or {}
+    hints += [device.get("arch") or "", device.get("gpu") or ""]
+    text = " ".join(h for h in hints if h).lower()
+    if not text.strip() or re.search(r"swiftshader|llvmpipe|software", text):
+        return "CPU only"
+    for label, pattern in ARCHITECTURES:
+        if re.search(pattern, text):
+            return label
+    return "Other GPU"
 
 
 def power(db: Any, tracks: Any) -> dict[str, Any]:
@@ -251,7 +269,7 @@ def power(db: Any, tracks: Any) -> dict[str, Any]:
     now = time.time()
     tok = 0.0
     models_live = 0
-    pool = {key: {"key": key, "label": label, "devices": 0, "live": 0} for key, label in POOL}
+    pool: dict[str, dict[str, Any]] = {}
     with db.read() as connection:
         for row in connection.execute("SELECT capabilities_json, last_seen FROM workers WHERE last_seen > ?",
                                       (now - 7 * 86400,)):
@@ -261,10 +279,12 @@ def power(db: Any, tracks: Any) -> dict[str, Any]:
             if thr.get("tokens_per_s") and now - thr.get("at", 0) < 300:
                 tok += float(thr["tokens_per_s"])
                 models_live += 1
-            kind = _pool_kind(caps)
-            if kind:
-                pool[kind]["devices"] += 1
-                pool[kind]["live"] += int(live)
+            if caps.get("mode") == "mcp" or not (caps.get("hardware") or caps.get("device") or caps.get("mode") == "browser"):
+                continue  # an AI app over MCP has no hardware of its own to show
+            arch = gpu_architecture(caps)
+            slot = pool.setdefault(arch, {"label": arch, "devices": 0, "live": 0})
+            slot["devices"] += 1
+            slot["live"] += int(live)
     steps = tracks.steps_per_second()
     walkers_live = tracks.active_walkers()
     history = tracks.power_history
@@ -272,7 +292,19 @@ def power(db: Any, tracks: Any) -> dict[str, Any]:
         history.append((now, steps, tok))
     return {"steps_per_s": steps, "tokens_per_s": round(tok, 1), "walkers_live": walkers_live, "models_live": models_live,
             "history": [{"t": round(t), "steps_per_s": s, "tokens_per_s": k} for t, s, k in history],
-            "pool": [entry for entry in pool.values()], "pool_window_days": 7}
+            "pool": _pool_slices(pool), "pool_window_days": 7}
+
+
+def _pool_slices(pool: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Largest GPU architectures first, the rest folded into "Other GPUs", "CPU only" always last."""
+    cpu = pool.get("CPU only")
+    gpus = sorted((e for k, e in pool.items() if k != "CPU only"), key=lambda e: (e["label"] == "Other GPU", -e["devices"], e["label"]))
+    room = POOL_SLICES - (1 if cpu else 0)
+    if len(gpus) > room:
+        head, tail = gpus[:room - 1], gpus[room - 1:]
+        gpus = head + [{"label": "Other GPUs", "devices": sum(e["devices"] for e in tail), "live": sum(e["live"] for e in tail),
+                        "includes": [e["label"] for e in tail]}]
+    return gpus + ([cpu] if cpu else [])
 
 
 def community(db: Any, dash: dict[str, Any], tracks: Any, lean: dict[str, Any]) -> dict[str, Any]:
