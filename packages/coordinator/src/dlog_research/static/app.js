@@ -516,7 +516,7 @@
       section(`Contributors (${int(t.contributors_count)})`, tableBox),
       isEc(t)
         ? section("Curve", cv ? facts([
-            ["equation", cv.a === 0 ? `y² = x³ + ${cv.b}  over F_p` : `y² = x³ ${cv.a < 0 ? "− " + -cv.a : "+ " + cv.a}x + b  over F_p`],
+            ["equation", cv.a === 0 ? `y² = x³ + ${cv.b.length <= 4 ? parseInt(cv.b, 16) : cv.b}  over F_p` : `y² = x³ ${cv.a < 0 ? "− " + -cv.a : "+ " + cv.a}x + b  over F_p`],
             ["field prime p", cv.p],
             ...(cv.a !== 0 ? [["b", cv.b]] : []),
             ["group order n", cv.n],
