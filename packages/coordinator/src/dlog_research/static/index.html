@@ -518,12 +518,14 @@
               <li><b>An AI model in the tab.</b> A small Qwen model runs locally: on the GPU with WebLLM, or on the CPU with llama.cpp in WebAssembly when there is no GPU. Each round the tab computes exact values, the model proposes a conjecture, and the coordinator refutes or proves it. The model is downloaded once from Hugging Face and cached by your browser.</li>
               <li><b>By hand.</b> Pose a conjecture yourself with the form, and see the verdict in seconds.</li>
             </ul>
+            <div hidden> <!-- full worker: hidden for now, like #full-worker in Contribute -->
             <h3>Full worker</h3>
             <p>The Python worker runs every track, including independent verification of other people's solvers, and can drive a local or remote LLM:</p>
             <pre class="docs-code"># from a checkout of the repository
 pip install -e packages/common -e packages/algebra -e packages/discovery -e packages/rho -e packages/worker
 dlog-worker --server <span class="docs-origin-text"></span> --contributor HANDLE --name my-pc --mode all</pre>
             <p class="muted small">Modes: <code>conjecture</code>, <code>rho</code>, <code>all</code>; <code>--no-llm --rho-kinds dp,verify</code> walks and verifies without a model.</p>
+            </div>
           </section>
 
           <section id="doc-verification"><h2>Verification: what counts</h2>
