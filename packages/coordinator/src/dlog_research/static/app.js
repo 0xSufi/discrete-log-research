@@ -258,6 +258,17 @@
     $("power-live-text").textContent = live ? `${int(live)} live` : "idle";
     $("meter-steps-sub").textContent = p.walkers_live ? `${int(p.walkers_live)} device${p.walkers_live === 1 ? "" : "s"} walked in the last minute` : "No walker running · open Contribute → Pro";
     $("meter-tok-sub").textContent = p.models_live ? `${int(p.models_live)} model${p.models_live === 1 ? "" : "s"} reporting · measured by their workers` : "No model reporting its speed";
+    const ch = p.change_24h || {};
+    for (const key of ["steps", "tok"]) {
+      const v = ch[key], node = $(`delta-${key}`);
+      const [text, tone, tip] = v === "new" ? ["▲ new", "up", "None at this time yesterday"]
+        : v === null || v === undefined ? ["—", "flat", ch.has_baseline ? "Nothing to compare: zero now and yesterday" : "Builds up over the first 24 hours of samples"]
+        : Math.abs(v) < 0.5 ? ["● 0%", "flat", "Same as this time yesterday"]
+        : [`${v > 0 ? "▲" : "▼"} ${Math.abs(v) >= 1000 ? int(Math.abs(v)) : fixed(Math.abs(v), Math.abs(v) < 10 ? 1 : 0)}%`, v > 0 ? "up" : "down", "Last 10 minutes vs the same time yesterday"];
+      node.textContent = text;
+      node.className = `delta ${tone}`;
+      node.title = `${tip} (24 h change)`;
+    }
     sparkline($("meter-steps"), p.history.map((s) => s.steps_per_s));
     sparkline($("meter-tok"), p.history.map((s) => s.tokens_per_s));
     renderPool(p);
@@ -1090,13 +1101,27 @@
       if (!walker.worker) walker.worker = new Worker(walker.engine === "webgpu" ? "/static/dp-gpu-worker.js" : "/static/dp-worker.js");
       walker.worker.onmessage = (event) => resolve(event.data);
       walker.worker.onerror = (event) => reject(new Error(event.message || "walker failed"));
-      walker.worker.postMessage({ task, walk, seconds, maxPoints: 4000 });
+      walker.worker.postMessage({ task, walk, seconds, maxPoints: 20000 });
     });
   }
   const GPU_HELP = "To use your GPU in Chrome or Edge: turn on Settings → System → “Use graphics acceleration when available”, open chrome://gpu and check that WebGPU says “Hardware accelerated”, then reload this page. On Linux, if it still fails, enable chrome://flags/#enable-vulkan. Safari 26+ and Firefox 141+ also support WebGPU.";
+  // WebGPU reports vendor and architecture in lower case ("nvidia blackwell", "amd rdna-3")
+  function prettyGpu(name) {
+    if (!name) return "";
+    const VENDORS = { nvidia: "NVIDIA", amd: "AMD", ati: "AMD", intel: "Intel", apple: "Apple", qualcomm: "Qualcomm", arm: "Arm", microsoft: "Microsoft" };
+    return String(name).trim().split(/\s+/).map((w) => {
+      const lower = w.toLowerCase();
+      if (VENDORS[lower]) return VENDORS[lower];
+      if (/^rdna-?\d*$/.test(lower)) return lower.replace(/^rdna-?/, "RDNA ").trim();
+      if (/^gen-?\d/.test(lower)) return lower.replace(/^gen-?/, "Gen ");
+      if (/^[a-z]/.test(w) && w === lower) return w[0].toUpperCase() + w.slice(1);
+      return w;
+    }).join(" ");
+  }
   function showEngine(adapter) {
     if (adapter) walker.adapter = adapter;
-    $("walk-engine").textContent = walker.engine === "webgpu" ? `GPU · ${walker.adapter || "WebGPU"}` : `CPU · one core${walker.gpuReason ? " (no GPU)" : ""}`;
+    const [kind, detail] = walker.engine === "webgpu" ? ["GPU", prettyGpu(walker.adapter) || "WebGPU"] : ["CPU", walker.gpuReason ? "one core (no GPU)" : "one core"];
+    $("walk-engine").replaceChildren(h("span", { class: "engine-kind" }, kind), h("span", { class: "engine-name", title: detail }, detail));
   }
   function gpuNote() {
     const note = $("walk-note");
@@ -1169,8 +1194,12 @@
       walker.walks[task.id] = walker.walks[task.id] || await getJSON(`/api/rho/tasks/${task.id}/walk`);
       setWalkState("walking", "ok");
       const duty = power.duty();
-      const batch = await runBatch(task, walker.walks[task.id], duty >= 1 ? 8 : 2);
+      // at full power the next batch is already walking on the GPU while this one uploads
+      if (walker.ahead && walker.ahead.taskId !== task.id) { await walker.ahead.promise.catch(() => {}); walker.ahead = null; } // finish, then drop, a batch of a closed task
+      const batch = walker.ahead ? await walker.ahead.promise : await runBatch(task, walker.walks[task.id], duty >= 1 ? 3 : 2);
+      walker.ahead = null;
       if (!walker.running) return;
+      if (duty >= 1 && !walker.solvedNote) walker.ahead = { taskId: task.id, promise: runBatch(task, walker.walks[task.id], 3) };
       walker.steps += batch.steps;
       $("walk-rate").textContent = rate(batch.steps / (batch.ms / 1000), "steps");
       walker.busyRate = batch.steps / (batch.ms / 1000);
@@ -1178,7 +1207,12 @@
       $("walk-steps").textContent = int(walker.steps);
       $("walk-steps").title = `${exact(walker.steps)} steps`;
       setWalkState("submitting", "accent");
-      const result = await authed(`/api/rho/tasks/${task.id}/points`, { points: batch.points, steps: batch.steps });
+      const chunks = [];
+      for (let i = 0; i < Math.max(1, batch.points.length); i += 5000) chunks.push(batch.points.slice(i, i + 5000));
+      const parts = await Promise.all(chunks.map((points, i) => authed(`/api/rho/tasks/${task.id}/points`,
+        { points, steps: Math.round((batch.steps * points.length) / Math.max(1, batch.points.length)) || (i ? 0 : batch.steps) })));
+      const result = parts.reduce((acc, r) => ({ ...r, ...acc, accepted: (acc.accepted || 0) + (r.accepted || 0), duplicates: (acc.duplicates || 0) + (r.duplicates || 0),
+        rejected: (acc.rejected || 0) + (r.rejected || 0), solved: acc.solved || r.solved, solution: acc.solution || r.solution, collision: acc.collision || r.collision }), {});
       walker.points += result.accepted || 0;
       $("walk-points").textContent = int(walker.points);
       if (result.solved) {
@@ -1480,6 +1514,7 @@
     walker.running = false;
     clearTimeout(walker.rest);
     if (walker.worker) { walker.worker.terminate(); walker.worker = null; }
+    walker.ahead = null; // its worker is gone, so it would never resolve
     setLabel($("walk-toggle"), WALK_LABELS, "Start contributing");
     if (resetState) setWalkState("stopped", "neutral");
   }

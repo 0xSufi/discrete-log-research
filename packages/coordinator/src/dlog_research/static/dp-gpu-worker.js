@@ -10,7 +10,9 @@
 // Every point is re-verified by the coordinator; a sample is also checked here before sending.
 
 const L = 6;          // 16-bit limbs
-const WALKS = 8192;   // concurrent walks (GPU threads)
+const WALKS = 65536;  // concurrent walks (GPU threads): enough to fill a large GPU
+const TARGET_MS = 90; // GPU time per dispatch
+const RESTARTS = 64;  // precomputed restart multipliers g^u h^v
 const P_OFF = 0, PINV = 6, R_IDX = 7, MASK = 8, MAXLEN = 9, STEPS = 10, NWALK = 11, POW16 = 12; // params layout
 
 const SHADER = /* wgsl */`
@@ -110,7 +112,7 @@ function fromLimbs(arr, at) { let v = 0n; for (let i = L - 1; i >= 0; i--) v = (
 
 let gpu = null;   // {device, pipeline, ...} for the current task
 
-async function setup(task, walk) {
+async function setup(task, walk, walks) {
   if (!navigator.gpu) throw new Error("webgpu-unavailable");
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
   if (!adapter) throw new Error("webgpu-unavailable");
@@ -127,20 +129,23 @@ async function setup(task, walk) {
   toLimbs(p, params, P_OFF);
   params[PINV] = pinv; params[R_IDX] = r;
   params[MASK] = theta >= 32 ? 0xffffffff : (2 ** theta) - 1;
-  params[MAXLEN] = Math.min(0xffffffff, 20 * 2 ** theta); params[STEPS] = 256; params[NWALK] = WALKS;
+  params[MAXLEN] = Math.min(0xffffffff, 20 * 2 ** theta); params[STEPS] = 64; params[NWALK] = walks;
   for (let i = 0; i < L; i++) params[POW16 + i] = Number((1n << BigInt(16 * i)) % BigInt(r));
   const table = new Uint32Array(r * L);
   walk.table.forEach((t, j) => toLimbs((BigInt(t) * R) % p, table, j * L));
   const stride = 8 + r;
-  const mirror = new Uint32Array(WALKS * stride);
-  const starts = new Array(WALKS);
-  const fresh = (w) => {
-    const a = randomBelow(q), b = randomBelow(q);
-    starts[w] = [a, b];
-    mirror.fill(0, w * stride, (w + 1) * stride);
-    toLimbs((modpow(g, a, p) * modpow(h, b, p)) % p, mirror, w * stride);
-  };
-  for (let w = 0; w < WALKS; w++) fresh(w);
+  const mirror = new Uint32Array(walks * stride);
+  const starts = new Array(walks);
+  // A walk restarts from where it stopped times a random precomputed g^u h^v: one multiplication
+  // instead of two exponentiations, so the host keeps up with tens of thousands of points a second.
+  const restart = Array.from({ length: RESTARTS }, () => { const u = randomBelow(q), v = randomBelow(q); return [u, v, (modpow(g, u, p) * modpow(h, v, p)) % p]; });
+  const seeds = Array.from({ length: 256 }, () => { const a = randomBelow(q), b = randomBelow(q); return [a, b, (modpow(g, a, p) * modpow(h, b, p)) % p]; });
+  const place = (buf, w, a, b, x) => { starts[w] = [a, b]; buf.fill(0, w * stride, (w + 1) * stride); toLimbs(x, buf, w * stride); };
+  for (let w = 0; w < walks; w++) {
+    let [a, b, x] = seeds[w % seeds.length];
+    for (let i = 0; i < 4; i++) { const [u, v, m] = restart[(Math.random() * RESTARTS) | 0]; a += u; b += v; x = (x * m) % p; }
+    place(mirror, w, a % q, b % q, x);
+  }
   const usage = GPUBufferUsage;
   const make = (data, flags) => { const b = device.createBuffer({ size: data.byteLength, usage: flags | usage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
   const paramBuf = make(params, usage.STORAGE);
@@ -151,8 +156,9 @@ async function setup(task, walk) {
   const pipeline = device.createComputePipeline({ layout: "auto", compute: { module, entryPoint: "main" } });
   const bind = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
     { binding: 0, resource: { buffer: paramBuf } }, { binding: 1, resource: { buffer: tableBuf } }, { binding: 2, resource: { buffer: stateBuf } }] });
-  return { taskId: task.id, device, pipeline, bind, params, paramBuf, stateBuf, readBuf, mirror, starts, fresh, stride, r, p, q, g, h, mask: BigInt(params[MASK]),
-    sa: walk.steps_a.map(BigInt), sb: walk.steps_b.map(BigInt), stepsPerDispatch: 256, name: adapter.info ? [adapter.info.vendor, adapter.info.architecture, adapter.info.description].filter(Boolean).join(" ") : "" };
+  return { taskId: task.id, device, pipeline, bind, params, paramBuf, stateBuf, readBuf, bytes: mirror.byteLength, lens: new Uint32Array(walks), walks,
+    starts, restart, place, stride, r, p, q, g, h, mask: BigInt(params[MASK]),
+    sa: walk.steps_a.map(BigInt), sb: walk.steps_b.map(BigInt), stepsPerDispatch: 64, name: adapter.info ? [adapter.info.vendor, adapter.info.architecture, adapter.info.description].filter(Boolean).join(" ") : "" };
 }
 
 async function dispatch(s) {
@@ -160,9 +166,9 @@ async function dispatch(s) {
   const pass = encoder.beginComputePass();
   pass.setPipeline(s.pipeline);
   pass.setBindGroup(0, s.bind);
-  pass.dispatchWorkgroups(Math.ceil(WALKS / 64));
+  pass.dispatchWorkgroups(Math.ceil(s.walks / 64));
   pass.end();
-  encoder.copyBufferToBuffer(s.stateBuf, 0, s.readBuf, 0, s.mirror.byteLength);
+  encoder.copyBufferToBuffer(s.stateBuf, 0, s.readBuf, 0, s.bytes);
   s.device.queue.submit([encoder.finish()]);
   await s.readBuf.mapAsync(GPUMapMode.READ);
   const result = new Uint32Array(s.readBuf.getMappedRange().slice(0));
@@ -170,11 +176,12 @@ async function dispatch(s) {
   return result;
 }
 
-async function run({ task, walk, seconds, maxPoints }) {
-  if (!gpu || gpu.taskId !== task.id) {
+async function run({ task, walk, seconds, maxPoints, walks }) {
+  walks = walks || WALKS;
+  if (!gpu || gpu.taskId !== task.id || gpu.walks !== walks) {
     if (gpu) gpu.device.destroy();
     gpu = null;
-    gpu = await setup(task, walk);
+    gpu = await setup(task, walk, walks);
   }
   const s = gpu;
   const points = [];
@@ -185,34 +192,38 @@ async function run({ task, walk, seconds, maxPoints }) {
     const t0 = performance.now();
     const out = await dispatch(s);
     const took = performance.now() - t0;
-    // aim for ~60 ms per dispatch: long enough to be efficient, short enough to keep the GPU responsive
-    s.stepsPerDispatch = Math.max(32, Math.min(16384, Math.round(s.stepsPerDispatch * Math.min(2, Math.max(0.5, 60 / Math.max(took, 1))))));
+    s.stepsPerDispatch = Math.max(16, Math.min(1 << 16, Math.round(s.stepsPerDispatch * Math.min(2, Math.max(0.5, TARGET_MS / Math.max(took, 1))))));
     let dirty = false;
-    for (let w = 0; w < WALKS; w++) {
+    for (let w = 0; w < s.walks; w++) {
       const at = w * s.stride;
-      steps += out[at + 6] - s.mirror[at + 6];
+      const len = out[at + 6];
+      steps += len - s.lens[w];
+      s.lens[w] = len;
       const status = out[at + 7];
-      if (status === 0) { s.mirror.set(out.subarray(at, at + s.stride), at); continue; }
+      if (status === 0) continue;
+      let [a, b] = s.starts[w];
+      for (let j = 0; j < s.r; j++) {
+        const n = out[at + 8 + j];
+        if (n) { a += BigInt(n) * s.sa[j]; b += BigInt(n) * s.sb[j]; }
+      }
+      a %= s.q; b %= s.q;
+      const x = fromLimbs(out, at);
       if (status === 1 && points.length < maxPoints) {
-        let [a, b] = s.starts[w];
-        for (let j = 0; j < s.r; j++) {
-          const n = BigInt(out[at + 8 + j]);
-          if (n) { a += n * s.sa[j]; b += n * s.sb[j]; }
-        }
-        a %= s.q; b %= s.q;
-        const x = fromLimbs(out, at);
         if (checked < 2) { // spot-check the GPU against BigInt before trusting this batch
           checked++;
           if ((x & s.mask) !== 0n || (modpow(s.g, a, s.p) * modpow(s.h, b, s.p)) % s.p !== x) throw new Error("GPU result failed verification");
         }
         points.push([x.toString(), a.toString(), b.toString()]);
       }
-      s.fresh(w); // DP found or walk too long: restart from a new random point
+      // continue from here times a random g^u h^v (also breaks the rare cycle of an over-long walk)
+      const [u, v, m] = s.restart[(Math.random() * RESTARTS) | 0];
+      s.place(out, w, (a + u) % s.q, (b + v) % s.q, (x * m) % s.p);
+      s.lens[w] = 0;
       dirty = true;
     }
     s.params[STEPS] = s.stepsPerDispatch;
     s.device.queue.writeBuffer(s.paramBuf, 0, s.params);
-    if (dirty) s.device.queue.writeBuffer(s.stateBuf, 0, s.mirror);
+    if (dirty) s.device.queue.writeBuffer(s.stateBuf, 0, out);
   }
   return { points, steps, ms: performance.now() - started, engine: "webgpu", adapter: s.name };
 }

@@ -644,3 +644,9 @@ a.task:hover { background: var(--surface-2); }
 .tkinds div { display: flex; flex-direction: column; }
 .tkinds b { font-size: 18px; font-variant-numeric: tabular-nums; }
 @media (max-width: 1000px) { .traffic .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } .traffic-row { grid-template-columns: 1fr; } }
+#walk-engine { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+#walk-engine .engine-name { font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.delta { display: inline-block; box-sizing: border-box; min-width: 58px; margin-left: auto; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 650; text-align: center; font-variant-numeric: tabular-nums; }
+.delta.up { color: var(--ok); background: var(--ok-soft); }
+.delta.down { color: var(--bad); background: var(--bad-soft); }
+.delta.flat { color: var(--muted); background: var(--neutral-soft); }
