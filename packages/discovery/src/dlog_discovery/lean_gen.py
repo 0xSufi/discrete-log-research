@@ -127,25 +127,47 @@ def _lake_check(text: str, timeout: float = 600) -> dict:  # noqa: C901
     """Compile a standalone file against the Semaev library; reject any admitted goal."""
     if not lean_available():
         return {"ok": False, "axioms": [], "output": f"Lean project not built at {LEAN_DIR}"}
-    with tempfile.NamedTemporaryFile("w", suffix=".lean", dir=LEAN_DIR / ".lake", delete=False) as stream:
-        stream.write(text)
-        path = Path(stream.name)
+    # Compile to a module file, then replay that module through `leanchecker`, an independent
+    # re-check of every declaration by Lean's kernel outside the compiler that produced it.
+    # A proof counts only if both pass.
+    workdir = Path(tempfile.mkdtemp(prefix="check-", dir=LEAN_DIR / ".lake"))
+    path, olean = workdir / "DlogCheck.lean", workdir / "DlogCheck.olean"
+    path.write_text(text)
     env = {**os.environ, "PATH": f"{Path.home() / '.elan' / 'bin'}:{os.environ.get('PATH', '')}"}
     try:
-        process = subprocess.run(["lake", "env", "lean", str(path)], cwd=LEAN_DIR, capture_output=True,
-                                 text=True, timeout=timeout, env=env)
+        process = subprocess.run(["nice", "-n", "10", "lake", "env", "lean", f"--root={workdir}", "-o", str(olean), str(path)],
+                                 cwd=LEAN_DIR, capture_output=True, text=True, timeout=timeout, env=env)
         output = (process.stdout + process.stderr)[-6000:]
         found = re.findall(r"depends on axioms: \[([^\]]*)\]", output)
         axioms = [a.strip() for a in found[0].split(",")] if found else []
         bad = [a for a in axioms if a not in STANDARD_AXIOMS and not NATIVE_AXIOM.search(a)]
         ok = (process.returncode == 0 and bool(found) and not bad and "sorry" not in output
               and ": error" not in output)
+        replay = replay_check(workdir, "DlogCheck", env) if ok else None
+        if replay is not None and not replay["ok"]:
+            ok = False
+            output += "\nleanchecker replay failed: " + replay["output"][-1500:]
         return {"ok": ok, "returncode": process.returncode, "output": output, "axioms": axioms,
-                "uses_native": any(NATIVE_AXIOM.search(a) for a in axioms), "rejected_axioms": bad}
+                "uses_native": any(NATIVE_AXIOM.search(a) for a in axioms), "rejected_axioms": bad,
+                "replayed": bool(replay and replay["ok"])}
     except subprocess.TimeoutExpired:
         return {"ok": False, "returncode": None, "output": f"lake check exceeded {timeout:g}s", "axioms": []}
     finally:
-        path.unlink(missing_ok=True)
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def replay_check(workdir: Path, module: str, env: dict, timeout: float = 600) -> dict:
+    """Run `leanchecker` on a compiled module found in ``workdir`` (its imports come from the built
+    library). Returns {"ok", "output"}; a missing leanchecker counts as a failure, never a pass."""
+    try:
+        lean_path = subprocess.run(["lake", "env", "printenv", "LEAN_PATH"], cwd=LEAN_DIR, capture_output=True,
+                                   text=True, timeout=120, env=env).stdout.strip()
+        process = subprocess.run(["nice", "-n", "10", "lake", "env", "leanchecker", module], cwd=LEAN_DIR,
+                                 capture_output=True, text=True, timeout=timeout,
+                                 env={**env, "LEAN_PATH": f"{workdir}:{lean_path}"})
+        return {"ok": process.returncode == 0, "output": (process.stdout + process.stderr)[-3000:]}
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return {"ok": False, "output": f"leanchecker did not run: {error}"}
 
 
 STANDARD_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}

@@ -134,6 +134,8 @@
       <div class="view-head">
         <div><h1 id="h-conj">Conjectures</h1>
           <p class="muted">Claims about factor bases, decomposition counts and XL degrees over F<sub>2<sup>n</sup></sub>, 8 ≤ n ≤ 16. Only <b>proved</b> (Lean, re-checked) and <b>falsified</b> (counterexample re-checked) results earn points.</p></div>
+        <div class="refute-all"><button type="button" class="btn secondary btn-sm" id="refute-all">Re-check all refutations in my browser</button>
+          <span class="small muted" id="refute-all-result" aria-live="polite"></span></div>
       </div>
       <div class="toolbar">
         <div class="chips" id="conj-filters" role="group" aria-label="Filter by status"></div>
@@ -538,6 +540,13 @@ dlog-worker --server <span class="docs-origin-text"></span> --contributor HANDLE
                 <tr><td>Solver speed</td><td>An independent worker times the candidate on fresh hidden cases</td><td>Speed-up ≥ 1.03×</td></tr>
               </tbody>
             </table>
+            <h3>Checked more than once</h3>
+            <ul>
+              <li><b>Proofs, twice at submission.</b> Lean compiles the proof, then <code>leanchecker</code> replays the compiled result through Lean's kernel on its own. A proof counts only if both pass.</li>
+              <li><b>Proofs, again every night.</b> Every proof is re-checked the same way, and the whole Semaev library is replayed too. The <a class="link" href="#/proofs">Proofs</a> tab shows the latest result.</li>
+              <li><b>Proofs, by you.</b> Each proved conjecture offers its exact <code>.lean</code> file, with the commands to check it on your own computer.</li>
+              <li><b>Refutations, in your browser.</b> Opening a refuted conjecture recomputes its counterexample in your browser with a separate JavaScript implementation; <a class="link" href="#/conjectures">Conjectures</a> can re-check them all at once.</li>
+            </ul>
             <p class="muted small">Tactics containing <code>sorry</code>, <code>admit</code>, <code>axiom</code> or meta-programming are refused before Lean runs. Claimed walk steps are capped at what the submitted points make plausible.</p>
           </section>
 

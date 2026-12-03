@@ -617,6 +617,30 @@
   }
 
   // proofs ------------------------------------------------------------------------
+  async function recheckAllRefutations(button) {
+    const out = $("refute-all-result");
+    button.disabled = true;
+    try {
+      const list = (await getJSON("/api/conjectures?status=falsified&limit=500")).conjectures || [];
+      let confirmed = 0, done = 0;
+      const problems = [];
+      const started = performance.now();
+      for (const item of list) {
+        const c = await getJSON(`/api/conjectures/${item.id}`);
+        const r = await refuteCheck(c.spec || {}, c.counterexample || {});
+        done++;
+        if (r.ok && r.refuted && r.agrees) confirmed++; else problems.push(`#${c.id}: ${refuteVerdict(r, (c.spec || {}).relation)[1]}`);
+        out.textContent = `Re-checking in your browser… ${done} / ${list.length}`;
+      }
+      out.className = `small ${problems.length ? "bad-text" : "ok-text"}`;
+      out.textContent = `${confirmed} / ${list.length} refutations confirmed by your browser in ${((performance.now() - started) / 1000).toFixed(1)} s` + (problems.length ? ` · ${problems.join(" · ")}` : "");
+    } catch (error) {
+      out.textContent = `Could not finish: ${error.message}`;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function renderProofs() {
     const lean = state.lean;
     const tbody = $("proof-table").tBodies[0];
@@ -630,7 +654,13 @@
         stat("Build", lean.build_ok ? "passing" : "failing", (lean.build_tail || []).join(" ")),
         stat("Theorems", `${clean.length} / ${(lean.theorems || []).length}`, "use only the standard axioms"),
         stat("No placeholders", lean.forbidden_words_clean ? "yes" : "no", "no admitted goals, no custom axioms"),
-        stat("Hypotheses", int((lean.hypotheses || []).length), "premises of the complexity bound only"));
+        stat("Hypotheses", int((lean.hypotheses || []).length), "premises of the complexity bound only"),
+        lean.replay ? stat("Independent replay", lean.replay.ok ? "passing" : "failing", `leanchecker re-checked ${lean.replay.modules.length} modules`) : null,
+        stat("Proofs re-checked", "…", "nightly: Lean, then leanchecker"));
+      getProofChecks().then((pc) => {
+        const tile = $("proof-stats").lastElementChild;
+        tile.replaceWith(stat("Proofs re-checked", pc.checked_at ? `${pc.passed} / ${pc.total}` : "not yet", pc.checked_at ? `nightly: Lean, then leanchecker · ${ago(pc.checked_at)}` : "nightly: Lean, then leanchecker"));
+      }).catch(() => {});
       const KIND = { proved: ["proved", "ok"], conditional: ["conditional", "warn"], certificate: ["certificate", "accent"] };
       tbody.replaceChildren(...lean.theorems.map((t) => h("tr", {},
         h("td", {}, h("div", { class: "title" }, t.title), h("code", { class: "sub" }, t.name)),
@@ -993,6 +1023,29 @@
     }
   }
 
+  // Independent re-check of refutations in this browser: static/refute-check.js is a separate
+  // JavaScript implementation of the field and quantities, run in a Web Worker.
+  let refuteWorker = null, refuteSeq = 0;
+  const refutePending = new Map();
+  function refuteCheck(spec, counterexample) {
+    if (!refuteWorker) {
+      refuteWorker = new Worker(asset("/static/refute-check.js"));
+      refuteWorker.onmessage = (e) => { const done = refutePending.get(e.data.id); if (done) { refutePending.delete(e.data.id); done(e.data); } };
+    }
+    return new Promise((resolve) => { const id = ++refuteSeq; refutePending.set(id, resolve); refuteWorker.postMessage({ id, spec, counterexample }); });
+  }
+  function refuteVerdict(r, relation) {
+    if (r.ok && r.refuted && r.agrees) return ["ok", `Confirmed by your browser: the value is ${r.lhs}, but the conjecture says ${relation} ${r.rhs}, so it is false, exactly as the coordinator found (${r.ms} ms).`];
+    if (r.ok && r.refuted) return ["warn", `Your browser also finds the relation false, but with different numbers (value ${r.lhs}, claim ${r.rhs}). Worth a look.`];
+    if (r.ok) return ["bad", `Your browser could NOT confirm this refutation: it computes value ${r.lhs} and claim ${r.rhs}, which satisfy the relation.`];
+    return ["warn", r.unsupported ? `Not re-checked in the browser: ${r.reason}.` : `The browser re-check could not run: ${r.reason}`];
+  }
+  let proofChecks = null, proofChecksAt = 0;
+  async function getProofChecks() {
+    if (!proofChecks || Date.now() - proofChecksAt > 5 * 60 * 1000) { proofChecks = await getJSON("/api/proof-checks"); proofChecksAt = Date.now(); }
+    return proofChecks;
+  }
+
   function showConjecture(c) {
     const spec = c.spec || {};
     const verdict = {
@@ -1003,6 +1056,18 @@
     }[c.status] || ["warn", c.status];
     const cx = c.counterexample;
     const checked = (c.falsification && c.falsification.checked) || [];
+    const browserBox = c.status === "falsified" && cx ? h("div", { class: "callout neutral" }, "Re-checking in your browser…") : null;
+    if (browserBox) refuteCheck(spec, cx).then((r) => { const [tone, text] = refuteVerdict(r, spec.relation); browserBox.className = `callout ${tone}`; browserBox.textContent = text; });
+    const proofBox = c.status === "proved" && c.proof_file ? h("ul", { class: "plain checks" },
+      h("li", {}, (c.server_note || "").includes("leanchecker") ? "✓ At submission: compiled by Lean, then replayed by leanchecker." : "✓ At submission: compiled and checked by Lean."),
+      h("li", { id: "proof-nightly" }, "Nightly re-check: loading…"),
+      h("li", {}, "Check it yourself: download the .lean file below; the commands are at its top.")) : null;
+    if (proofBox) getProofChecks().then((pc) => {
+      const r = (pc.results || {})[String(c.id)], li = proofBox.querySelector("#proof-nightly");
+      li.textContent = !r ? "Nightly re-check: not run yet for this proof."
+        : r.ok ? `✓ Nightly re-check ${ago(pc.checked_at)}: Lean ${r.replayed ? "and leanchecker both" : ""} passed again (${r.seconds} s).`
+          : `✗ Nightly re-check ${ago(pc.checked_at)} FAILED: ${(r.error || "").split("\n").pop()}`;
+    }).catch(() => {});
     const nodes = [
       h("div", { class: `callout ${verdict[0]}` }, verdict[1], c.server_note && !["proved", "falsified"].includes(c.status) ? ` ${c.server_note}` : "", c.status === "proved" && (c.axioms || []).some((a) => a.includes("native_decide")) ? " Evaluated with native_decide (trusts the Lean compiler)." : ""),
       c.statement ? section("Statement", h("p", {}, c.statement)) : null,
@@ -1014,7 +1079,12 @@
         h("thead", {}, h("tr", {}, h("th", {}, "n"), h("th", { class: "num" }, "Value"), h("th", { class: "num" }, "Claim"), h("th", {}, "Note"))),
         h("tbody", {}, checked.map((r) => h("tr", {}, h("td", {}, r.n), h("td", { class: "num" }, r.lhs ?? "—"), h("td", { class: "num" }, r.rhs ?? "—"), h("td", { class: "sub" }, r.skipped || (r.undetermined ? "undetermined" : "")))))))) : null,
       c.lean_statement ? section("Lean statement", pre(c.lean_statement)) : null,
-      c.proof_file ? section("Proof file (lake-checked)", h("div", {}, copyButton(c.proof_file, "Copy proof")), pre(c.proof_file), h("p", { class: "axioms" }, `Axioms: ${(c.axioms || []).join(", ")}`)) : null,
+      browserBox ? section("Independent re-check, in your browser", browserBox,
+        h("p", { class: "muted small" }, "This page recomputes the counterexample with its own JavaScript implementation of the field and the quantity, separate from the coordinator's Python code.")) : null,
+      proofBox ? section("Independent checks", proofBox) : null,
+      c.proof_file ? section("Proof file", h("div", { class: "row-actions" }, copyButton(c.proof_file, "Copy proof"),
+        h("a", { class: "btn btn-sm secondary", href: `/api/conjectures/${c.id}/proof.lean`, download: `Conj${c.id}.lean` }, "Download .lean")),
+        pre(c.proof_file), h("p", { class: "axioms" }, `Axioms: ${(c.axioms || []).join(", ")}`)) : null,
       (c.attempts || []).length ? section(`Proof attempts (${c.attempts.length})`, h("ul", { class: "plain" }, c.attempts.map((a) => h("li", {}, badge(a.ok ? "proved" : "rejected"), ` ${a.prover}: `, h("code", {}, a.tactic || "—"), a.seconds ? h("span", { class: "muted small" }, ` · ${a.seconds}s`) : null)))) : null,
     ];
     openDrawer(`Conjecture #${c.id} · ${c.status}`, c.title, nodes);
@@ -1382,7 +1452,7 @@
     { id: "cpu:Qwen3.5-0.8B-Q4_K_M", name: "Qwen3.5-0.8B", params: "0.8B", cpu: true, size: 0.53, note: "Runs on the CPU",
       url: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf" },
   ];
-  const LLM_LABELS = ["Download and start", "Start", "Loading…", "Stop"];
+  const LLM_LABELS = ["Download and start", "Load and start", "Start", "Loading…", "Stop"];
   const QUANTITIES = [
     ["decomp2_count", "the number of targets x in F_{2^n} that decompose as P1 ± P2 ± X = 0 with x1, x2 in V (t = 2)"],
     ["fb_size", "|V|, the number of factor-base elements"],
@@ -1415,15 +1485,41 @@
     $("walk-lock").hidden = !modelling || walking;
   }
   function bmButton() {
-    setLabel($("llm-toggle"), LLM_LABELS, bm.running ? "Stop" : bm.busy ? "Loading…" : bm.loadedId === bmModel().id ? "Start" : "Download and start");
+    setLabel($("llm-toggle"), LLM_LABELS, bm.running ? "Stop" : bm.busy ? "Loading…" : bm.loadedId === bmModel().id ? "Start" : bmCached.has(bmModel().id) ? "Load and start" : "Download and start");
     syncExclusive();
+  }
+  // models this browser already downloaded (its cache), so the button says Load instead of Download
+  const bmCached = new Set();
+  async function bmCheckCache() {
+    try {
+      if (bm.gpu !== false && "caches" in self) { // WebLLM keeps each model in Cache Storage "webllm/model"
+        // complete only if the index (tensor-cache.json) and every weight shard it lists are stored
+        const cache = await caches.open("webllm/model");
+        const urls = new Set((await cache.keys()).map((r) => r.url));
+        for (const m of BROWSER_MODELS) {
+          for (const id of [m.id, m.id.replace("q4f16_1", "q4f32_1")]) {
+            const base = [...urls].find((u) => u.includes(`/${id}/`) && /\/(tensor|ndarray)-cache\.json$/.test(u));
+            if (!base) continue;
+            const index = await (await cache.match(base)).json();
+            const dir = base.slice(0, base.lastIndexOf("/") + 1);
+            if ((index.records || []).every((r) => urls.has(dir + r.dataPath))) { bmCached.add(m.id); break; }
+          }
+        }
+      }
+      if (bm.gpu === false && navigator.storage && navigator.storage.getDirectory) { // wllama: its own cache, keyed by URL
+        const cache = new (await import(WLLAMA)).CacheManager();
+        const stored = new Set((await cache.list()).map((e) => e.name || e.key));
+        for (const m of CPU_MODELS) if (stored.has(await cache.getNameFromURL(m.url))) bmCached.add(m.id);
+      }
+    } catch { /* no cache access: keep saying Download */ }
+    renderBrowserModels(); bmButton();
   }
   function renderBrowserModels() {
     const chosen = bmModel();
     $("llm-cpu-note").hidden = bm.gpu !== false;
     $("llm-models").replaceChildren(...bmModels().map((m) => h("button", { type: "button", role: "radio", class: "llm-model", "aria-checked": String(m.id === chosen.id),
       disabled: bm.running || bm.busy || walker.running ? "" : null, onclick: () => { localStorage.setItem("dlog.llm.model", m.id); renderBrowserModels(); bmButton(); } },
-      h("b", {}, m.name), h("span", { class: "size-pill" }, m.params), h("span", { class: "llm-mem" }, m.cpu ? `${m.size} GB download · CPU` : `~${m.gpu} GB GPU memory`), h("span", { class: "muted small" }, m.note))));
+      h("b", {}, m.name), h("span", { class: "size-pill" }, m.params), h("span", { class: "llm-mem" }, `${m.cpu ? `${m.size} GB download · CPU` : `~${m.gpu} GB GPU memory`}${bmCached.has(m.id) ? " · downloaded" : ""}`), h("span", { class: "muted small" }, m.note))));
   }
   // Lite: searchable model list; sizes are the published parameter counts (total-Aactive for MoE)
   // built-in fallback; replaced by the coordinator's daily copy of the model directory (/api/models)
@@ -1617,7 +1713,7 @@
     if (bm.loadedId !== model.id && model.cpu) {
       bm.busy = true; bmButton(); renderBrowserModels();
       $("llm-progress").hidden = false;
-      bmState("downloading", "accent");
+      bmState(bmCached.has(model.id) ? "loading" : "downloading", "accent");
       try {
         const lib = await import(WLLAMA);
         if (bm.engine && bm.kind === "cpu") await bm.engine.exit();
@@ -1625,9 +1721,9 @@
         bm.kind = "cpu";
         await bm.engine.loadModelFromUrl(model.url, { n_ctx: 2048, n_gpu_layers: 0, progressCallback: ({ loaded, total }) => {
           $("llm-bar").style.width = `${total ? Math.round((100 * loaded) / total) : 0}%`;
-          $("llm-progress-text").textContent = `Downloading ${model.name}: ${(loaded / 1e6).toFixed(0)} of ${(total / 1e6).toFixed(0)} MB (cached after the first time)`;
+          $("llm-progress-text").textContent = `${bmCached.has(model.id) ? "Loading" : "Downloading"} ${model.name}: ${(loaded / 1e6).toFixed(0)} of ${(total / 1e6).toFixed(0)} MB${bmCached.has(model.id) ? " from this browser's cache" : " (cached after the first time)"}`;
         } });
-        bm.loadedId = model.id;
+        bm.loadedId = model.id; bmCached.add(model.id);
         $("llm-progress-text").textContent = "";
       } catch (error) {
         bm.busy = false; bmButton(); renderBrowserModels(); bmState("error", "bad");
@@ -1640,7 +1736,7 @@
     if (bm.loadedId !== model.id) {
       bm.busy = true; bmButton(); renderBrowserModels();
       $("llm-progress").hidden = false;
-      bmState("downloading", "accent");
+      bmState(bmCached.has(model.id) ? "loading" : "downloading", "accent");
       try {
         // q4f16 builds need the GPU's shader-f16 feature; without it use the q4f32 build of the same model
         const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
@@ -1653,7 +1749,7 @@
           $("llm-bar").style.width = `${Math.round(100 * (r.progress || 0))}%`;
           $("llm-progress-text").textContent = r.text ? r.text.replace(/\s+/g, " ").slice(0, 140) : "";
         } });
-        bm.loadedId = model.id;
+        bm.loadedId = model.id; bmCached.add(model.id);
       } catch (error) {
         bm.busy = false; bmButton(); renderBrowserModels(); bmState("error", "bad");
         $("llm-progress-text").textContent = `Could not load the model: ${(error && (error.message || String(error))) || "unknown error"}`;
@@ -1677,7 +1773,7 @@
   function initBrowserModel() {
     renderBrowserModels();
     bmButton();
-    probeGpu().then((result) => { bm.gpu = result.ok; bm.gpuReason = result.reason; renderBrowserModels(); bmButton(); }); // no GPU: offer the CPU model
+    probeGpu().then((result) => { bm.gpu = result.ok; bm.gpuReason = result.reason; renderBrowserModels(); bmButton(); bmCheckCache(); }); // no GPU: offer the CPU model
     $("llm-toggle").addEventListener("click", () => (bm.running ? bmStop() : bmStart().catch((error) => toast(error.message))));
   }
 
@@ -1860,6 +1956,7 @@
     window.addEventListener("hashchange", applyRoute);
     updateJoin();
     initTheme();
+    $("refute-all").addEventListener("click", (e) => recheckAllRefutations(e.currentTarget));
     loadBuild();
     setInterval(loadBuild, 5 * 60 * 1000);
     initContribute();

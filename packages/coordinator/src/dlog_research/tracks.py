@@ -259,7 +259,8 @@ class TrackService:
                     axioms = check["axioms"]
                     if check["ok"]:
                         points = POINTS_PROVED
-                        note = "lake-checked by the coordinator" + (" (uses native_decide)" if check["uses_native"] else "")
+                        note = ("checked by Lean and independently replayed by leanchecker" if check.get("replayed")
+                                else "lake-checked by the coordinator") + (" (uses native_decide)" if check["uses_native"] else "")
                     else:
                         status, note = "open", "coordinator lake check failed: " + check["output"][-500:]
             if conj is not None and lean_stmt is None and lean_supported(conj):

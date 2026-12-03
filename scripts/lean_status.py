@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -40,6 +41,12 @@ def main() -> None:
     build = subprocess.run(["lake", "build"], cwd=ROOT / "lean", capture_output=True, text=True, env=env)
     run = subprocess.run(["lake", "env", "lean", str(check)], cwd=ROOT / "lean", capture_output=True, text=True, env=env)
     check.unlink(missing_ok=True)
+    # independent replay of every Semaev declaration through leanchecker (outside the compiler)
+    built = ROOT / "lean" / ".lake" / "build" / "lib" / "lean"
+    modules = sorted(str(p.relative_to(built).with_suffix("")).replace("/", ".") for p in built.glob("Semaev/**/*.olean"))
+    started = time.monotonic()
+    replay = subprocess.run(["nice", "-n", "15", "lake", "env", "leanchecker", *modules], cwd=ROOT / "lean",
+                            capture_output=True, text=True, env=env) if build.returncode == 0 and modules else None
     axioms = {m.group(1): [a.strip() for a in m.group(2).split(",")]
               for m in re.finditer(r"'([^']+)' depends on axioms: \[([^\]]*)\]", run.stdout)}
     grep = subprocess.run(["grep", "-rln", r"sorry\|admit\|^axiom", "lean/"], cwd=ROOT, capture_output=True, text=True)
@@ -48,6 +55,9 @@ def main() -> None:
         "build_ok": build.returncode == 0,
         "build_tail": (build.stdout + build.stderr).strip().splitlines()[-1:] or [],
         "forbidden_words_clean": grep.stdout.strip() == "",
+        "replay": {"tool": "leanchecker", "ok": bool(replay and replay.returncode == 0), "modules": modules,
+                   "seconds": round(time.monotonic() - started, 1),
+                   "tail": ((replay.stdout + replay.stderr).strip().splitlines()[-3:] if replay else ["build failed: not replayed"])},
         "paper": "I. Semaev, New algorithm for the discrete logarithm problem on elliptic curves, arXiv:1504.01175v1",
         "theorems": [{"name": n, "title": t, "statement": s, "reference": r, "kind": k, "axioms": axioms.get(n)}
                      for n, t, s, r, k in THEOREMS],
@@ -55,7 +65,7 @@ def main() -> None:
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(status, indent=1, ensure_ascii=False))
-    print(f"wrote {out}: build_ok={status['build_ok']} theorems_with_axioms={len(axioms)}")
+    print(f"wrote {out}: build_ok={status['build_ok']} replay_ok={status['replay']['ok']} theorems_with_axioms={len(axioms)}")
 
 
 if __name__ == "__main__":

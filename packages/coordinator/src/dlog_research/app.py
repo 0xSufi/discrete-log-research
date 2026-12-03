@@ -239,6 +239,31 @@ def create_app(database_path: str | None = None, service: ResearchService | None
             raise ServiceError(404, "conjecture not found")
         return item
 
+    @app.get("/api/conjectures/{conjecture_id}/proof.lean", include_in_schema=False)
+    def conjecture_proof(conjecture_id: int) -> Response:
+        """The exact Lean file the coordinator checked, with instructions to check it yourself."""
+        item = research.tracks.get_conjecture(conjecture_id)
+        if not item or not item.get("proof_file"):
+            raise ServiceError(404, "no Lean proof for this conjecture")
+        header = (f"-- Conjecture #{conjecture_id}: {str(item.get('title', ''))[:120]}\n"
+                  "-- Check it yourself, with no trust in this site:\n"
+                  "--   1. clone the project repository and enter its lean/ folder\n"
+                  "--   2. lake exe cache get && lake build        (Mathlib + the Semaev library)\n"
+                  f"--   3. lake env lean --root=. -o Conj{conjecture_id}.olean Conj{conjecture_id}.lean\n"
+                  "--      the #print axioms line must list only propext, Classical.choice, Quot.sound\n"
+                  "--      (and a native_decide auxiliary axiom if the proof uses native_decide)\n"
+                  f"--   4. LEAN_PATH=.:$(lake env printenv LEAN_PATH) lake env leanchecker Conj{conjecture_id}\n\n")
+        return Response(header + item["proof_file"], media_type="text/plain; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="Conj{conjecture_id}.lean"'})
+
+    @app.get("/api/proof-checks")
+    def proof_checks() -> dict[str, Any]:
+        """Nightly re-check of every proof (scripts/recheck_proofs.py): Lean again, then leanchecker."""
+        try:
+            return json.loads(Path(os.getenv("DLOG_PROOF_CHECKS", "data/proof-checks.json")).read_text())
+        except (OSError, ValueError):
+            return {"checked_at": None, "results": {}}
+
     @app.get("/api/lean")
     def lean_status() -> dict[str, Any]:
         """Lean foundation status, produced by scripts/lean_status.py (build + #print axioms)."""
