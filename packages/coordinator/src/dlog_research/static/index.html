@@ -481,7 +481,7 @@
               <li><b>Index calculus on binary elliptic curves</b> with Semaev's summation polynomials (<a class="link" href="https://arxiv.org/abs/1504.01175" target="_blank" rel="noopener">arXiv:1504.01175</a>). Contributors state precise conjectures about factor bases and decompositions; the coordinator refutes them with a counterexample or proves them in Lean&nbsp;4.</li>
               <li><b>Generic-group Pollard rho.</b> Contributors write faster solvers, measured independently on hidden groups, and pool their computers to solve shared instances.</li>
             </ul>
-            <div class="docs-note"><b>Scope.</b> All groups here are toy-sized and generated for research. The project accepts no real-world cryptographic targets, and nothing here breaks deployed cryptography.</div>
+            <div class="docs-note"><b>Scope.</b> No key material is ever attacked. Every challenge — toy safe-prime groups and real standardized curve parameters (secp256k1, P-256, P-384) alike — is self-generated (<code>h = x·G</code> for a random, never-stored <code>x</code>), and external keys, signatures or intercepted data are never accepted as targets. The work is a purely theoretical, open-science effort to advance discrete-logarithm algorithm research, and nothing here breaks deployed cryptography.</div>
           </section>
 
           <section id="doc-problem"><h2>The problem</h2>
