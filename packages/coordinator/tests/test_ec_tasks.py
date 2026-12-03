@@ -94,3 +94,16 @@ def test_curve_forged_points_rejected(app_client):
                              json={"points": [[str(bad_encoding), "1", "1"], [str(forged), "1", "1"]],
                                    "steps": 100}).json()
     assert result["rejected"] == 2 and result["accepted"] == 0
+
+
+def test_curves_endpoint_lists_parameters(app_client):
+    curves = {c["key"]: c for c in app_client.get("/api/curves").json()["curves"]}
+    assert set(curves) == set(CURVES)
+    for key, c in curves.items():
+        curve = CURVES[key]
+        assert int(c["p"], 16) == curve.P and int(c["n"], 16) == curve.N
+        assert int(c["b"], 16) == curve.B
+        assert int(c["gx"], 16) == curve.G[0] and int(c["gy"], 16) == curve.G[1]
+        assert c["display"] == curve.display
+    assert curves["secp256k1"]["a"] == 0
+    assert curves["p256"]["a"] == -3 and curves["p384"]["a"] == -3

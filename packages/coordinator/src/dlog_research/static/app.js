@@ -497,6 +497,8 @@
   }
   async function showTask(id, offset = 0) {
     const t = await getJSON(`/api/rho/tasks/${encodeURIComponent(id)}?limit=25&offset=${offset}`);
+    if (isEc(t) && !state.curves) { try { state.curves = (await getJSON("/api/curves")).curves; } catch { state.curves = []; } }
+    const cv = (state.curves || []).find((c) => c.key === t.kind);
     const { expected, pct } = taskPct(t);
     const tableBox = h("div", {});
     tableBox.replaceChildren(h("div", { class: "table-wrap" }, h("table", { class: "table compact" },
@@ -513,7 +515,15 @@
           ["Contributors", int(t.contributors_count)], ["Distinguished", `1 in 2^${t.theta_bits}`]])),
       section(`Contributors (${int(t.contributors_count)})`, tableBox),
       isEc(t)
-        ? section("Instance", facts([["curve", t.display || t.kind], ["g", "generator G (encoded 2x + parity)"], ["h (encoded)", t.h], ["q = group order", t.q]]))
+        ? section("Curve", cv ? facts([
+            ["equation", cv.a === 0 ? `y² = x³ + ${cv.b}  over F_p` : `y² = x³ ${cv.a < 0 ? "− " + -cv.a : "+ " + cv.a}x + b  over F_p`],
+            ["field prime p", cv.p],
+            ...(cv.a !== 0 ? [["b", cv.b]] : []),
+            ["group order n", cv.n],
+            ["generator G", `(${cv.gx}, ${cv.gy})`],
+            ["expected full-solve work", `~2^${cv.expected_steps_log2} group operations`],
+            ["h (encoded 2x + parity)", t.h],
+          ]) : facts([["curve", t.display || t.kind], ["h (encoded)", t.h], ["q = group order", t.q]]))
         : section("Instance", facts([["p", t.p], ["g", t.g], ["h", t.h], ["q = (p−1)/2", t.q]])),
     ]);
     pager($("drawer-pager"), t.contributors_count, offset, 25, (next) => showTask(id, next));

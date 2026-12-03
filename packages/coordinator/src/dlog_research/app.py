@@ -317,6 +317,22 @@ def create_app(database_path: str | None = None, service: ResearchService | None
         except LookupError as error:
             raise ServiceError(404, str(error)) from error
 
+    @app.get("/api/curves")
+    def curves_list() -> dict[str, Any]:
+        """The registered real curves with their defining parameters (for the dashboard)."""
+        import math
+
+        from dlog_rho.curves import CURVES
+
+        def signed(a: int, p: int) -> int:
+            return a - p if a > p // 2 else a
+
+        return {"curves": [{"key": c.key, "display": c.display,
+                            "p": hex(c.P), "a": signed(c.A, c.P), "b": hex(c.B), "n": hex(c.N),
+                            "gx": hex(c.G[0]), "gy": hex(c.G[1]),
+                            "expected_steps_log2": round(math.log2(c.expected_steps()), 2)}
+                           for c in CURVES.values()]}
+
     @app.post("/api/rho/tasks", status_code=201)
     def rho_create_task(request: RhoTaskRequest, http: Request) -> dict[str, Any]:
         ip = require_admin(http)
