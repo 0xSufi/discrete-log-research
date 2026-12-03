@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import math
 import re
+import time
+from datetime import datetime, timezone
 from typing import Any
 
 from dlog_common.models import parse_params  # noqa: F401  (re-exported)
@@ -201,6 +203,19 @@ def mission(dash: dict[str, Any], lean: dict[str, Any], people: list[dict], task
 
 # ----------------------------------------------------------------------------- assembly
 
+LIVE_SECONDS = 120
+
+
+def _presence(seen: tuple[float, str] | None) -> dict[str, Any]:
+    """Live = any of the person's workers, browser tabs or MCP connections was active in the last 2 minutes."""
+    if not seen:
+        return {"live": False, "last_seen": None, "via": None}
+    when, mode = seen
+    via = {"mcp": "AI (MCP)", "browser": "browser"}.get(mode, "worker")
+    return {"live": time.time() - when < LIVE_SECONDS,
+            "last_seen": datetime.fromtimestamp(when, timezone.utc).isoformat(), "via": via}
+
+
 def community(db: Any, dash: dict[str, Any], tracks: Any, lean: dict[str, Any]) -> dict[str, Any]:
     extra = tracks.extra_points()
     usage: dict[str, dict[str, dict[str, int]]] = {}
@@ -219,12 +234,16 @@ def community(db: Any, dash: dict[str, Any], tracks: Any, lean: dict[str, Any]) 
                                                                 "rho": 0, "rho_accepted": 0})
         slot[field] += n
 
+    presence: dict[str, tuple[float, str]] = {}
     with db.read() as connection:
         for row in connection.execute("SELECT handle, created_at FROM contributors ORDER BY created_at, id"):
             joined[row["handle"]] = row["created_at"]
         for row in connection.execute(
-                """SELECT c.handle, w.name, w.capabilities_json FROM workers w JOIN contributors c ON c.id = w.contributor_id"""):
+                """SELECT c.handle, w.name, w.capabilities_json, w.last_seen FROM workers w
+                JOIN contributors c ON c.id = w.contributor_id"""):
             caps = json.loads(row["capabilities_json"] or "{}")
+            if row["last_seen"] > presence.get(row["handle"], (0.0, ""))[0]:
+                presence[row["handle"]] = (row["last_seen"], caps.get("mode") or "worker")
             device = device_entry(row["name"], caps)
             if device:
                 devices.setdefault(row["handle"], []).append(device)
@@ -310,6 +329,7 @@ def community(db: Any, dash: dict[str, Any], tracks: Any, lean: dict[str, Any]) 
             "human_proved": human_proved.get(handle, 0),
             "badges": specials + badges, "earned": len(specials) + sum(b["earned"] for b in badges),
             "headline_model": models[0] if models else None, "largest_model": biggest,
+            **_presence(presence.get(handle)),
         })
 
     # model leaderboard: which models do verified research best

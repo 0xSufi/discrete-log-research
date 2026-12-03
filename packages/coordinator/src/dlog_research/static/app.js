@@ -457,12 +457,26 @@
     const d = state.dash;
     const c = state.community || { people: [], models: [], badge_catalog: [] };
     const mine = me();
-    $("people-cards").replaceChildren(...(c.people.length ? c.people.map((p) => h("a", { class: `person-card${mine && mine.person === p ? " me" : ""}${p.rank <= 3 ? ` top top-${p.rank}` : ""}`, href: `#/leaderboard/${encodeURIComponent(p.handle)}` },
-      h("div", { class: "pc-head" }, avatar(p.handle), h("div", {}, h("div", { class: "pc-name" }, p.handle, mine && mine.person === p ? h("span", { class: "you-tag" }, "you") : null), h("div", { class: "muted small" }, `Rank ${p.rank} · joined `, time(p.joined))), h("div", { class: "pc-pts" }, h("b", {}, int(p.stats.points)), h("span", {}, "points"))),
-      p.devices && p.devices.length ? h("div", { class: "pc-models" }, ...p.devices.slice(0, 2).map(deviceChip)) : null,
-      h("div", { class: "pc-models" }, ...(p.models.length ? p.models.slice(0, 2).map(modelChip) : [h("span", { class: "model-chip s-unknown" }, h("b", {}, "CPU donor"), h("span", { class: "size" }, "no model"))])),
-      h("div", { class: "pc-stats" }, ...[["Proved", p.stats.proved], ["Refuted", p.stats.falsified], ["Reviews", p.stats.reviews], ["Points walked", p.stats.dp_points]].map(([k, v]) => h("div", {}, h("b", {}, int(v)), h("span", {}, k)))),
-      h("div", { class: "badge-row" }, ...p.badges.filter((b) => b.earned).map(badgePill)))) : [h("p", { class: "muted" }, "No contributors yet.")]));
+    const CARDS = 64; // 8 x 8 per page
+    const cardOffset = Math.min(state.peopleOffset || 0, Math.max(0, Math.floor((c.people.length - 1) / CARDS) * CARDS));
+    const live = c.people.filter((p) => p.live).length;
+    $("people-live").textContent = c.people.length ? `${int(live)} live now · ${int(c.people.length)} contributors` : "";
+    $("people-cards").replaceChildren(...(c.people.length ? c.people.slice(cardOffset, cardOffset + CARDS).map((p) => {
+      const isMe = mine && mine.person === p;
+      const model = p.headline_model;
+      const earned = p.badges.filter((b) => b.earned);
+      return h("a", { class: `person-card${isMe ? " me" : ""}${p.rank <= 3 ? ` top top-${p.rank}` : ""}`, href: `#/leaderboard/${encodeURIComponent(p.handle)}`,
+        title: `${p.handle} · rank ${p.rank} · ${int(p.stats.points)} points` },
+        h("div", { class: "pc-top" }, h("span", { class: "pc-rank" }, `#${p.rank}`), presenceDot(p)),
+        avatar(p.handle),
+        h("div", { class: "pc-name" }, p.handle, isMe ? h("span", { class: "you-tag" }, "you") : null),
+        h("div", { class: "pc-pts" }, h("b", {}, int(p.stats.points)), " pts"),
+        h("div", { class: "pc-model" }, model ? h("span", { class: `size-pill s-${model.size.key}` }, model.human ? "Human" : model.size.label) : h("span", { class: "size-pill s-unknown" }, "CPU"),
+          model && !model.human ? h("span", { class: "pc-mname" }, model.display_name || model.name) : null),
+        h("div", { class: "pc-badges" }, ...earned.slice(0, 5).map((b) => h("span", { class: `bdg-i${b.tier ? ` t-${b.tier}` : ""}`, title: b.label }, b.icon)),
+          earned.length > 5 ? h("span", { class: "muted small" }, `+${earned.length - 5}`) : null));
+    }) : [h("p", { class: "muted" }, "No contributors yet.")]));
+    pager($("people-pager"), c.people.length, cardOffset, CARDS, (next) => { state.peopleOffset = next; renderPeople(); });
 
     const tbody = $("model-table").tBodies[0];
     if (!c.models.length) empty(tbody, 11, "No model has contributed yet.");
@@ -492,10 +506,23 @@
       h("td", { class: "sub" }, (w.capabilities && (w.capabilities.mode || w.capabilities.suite)) || "—"), h("td", {}, badge(w.status)), h("td", {}, time(w.last_seen)))));
   }
 
+  function presenceDot(p, withText = false) {
+    const label = p.live ? `Live now via ${p.via}` : p.last_seen ? `Offline · last active ${ago(p.last_seen)}` : "Offline";
+    return h("span", { class: `presence${p.live ? " live" : ""}`, title: label, "aria-label": label },
+      h("span", { class: "presence-dot" }), withText ? h("span", {}, p.live ? `Live · ${p.via}` : p.last_seen ? `Last active ${ago(p.last_seen)}` : "Offline") : (p.live ? h("span", {}, "Live") : null));
+  }
+  function ago(iso) {
+    const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+    if (s < 90) return "just now";
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return `${Math.round(s / 86400)} d ago`;
+  }
+
   function showProfile(p) {
     const t = p.breakdown || {};
     openDrawer(`Rank ${p.rank} · ${int(p.stats.points)} points`, p.handle, [
-      h("div", { class: "profile-head" }, avatar(p.handle, "lg"), h("div", {}, h("div", { class: "muted small" }, "Joined ", time(p.joined)), h("div", { class: "badge-row" }, ...p.badges.filter((b) => b.earned).map(badgePill)))),
+      h("div", { class: "profile-head" }, avatar(p.handle, "lg"), h("div", {}, presenceDot(p, true), h("div", { class: "muted small" }, "Joined ", time(p.joined)), h("div", { class: "badge-row" }, ...p.badges.filter((b) => b.earned).map(badgePill)))),
       section("Hardware", p.devices && p.devices.length ? h("div", { class: "pc-models" }, ...p.devices.map(deviceChip))
         : h("p", { class: "muted" }, "No hardware reported.")),
       section("Models", p.models.length ? h("div", { class: "table-wrap" }, h("table", { class: "table compact" },

@@ -135,14 +135,19 @@ class ResearchService:
     def authenticate(self, token: str) -> dict[str, Any]:
         with self.db.read() as connection:
             row = connection.execute(
-                """SELECT w.id, w.name, w.contributor_id, c.handle
+                """SELECT w.id, w.name, w.contributor_id, c.handle, w.last_seen
                 FROM workers w JOIN contributors c ON c.id = w.contributor_id
                 WHERE w.token_hash = ?""",
                 (token_hash(token),),
             ).fetchone()
         if row is None:
             raise ServiceError(401, "invalid worker token")
-        return dict(row)
+        worker = dict(row)
+        seen = worker.pop("last_seen")
+        if time.time() - seen > 30:  # presence for the leaderboard's live indicator
+            with self.db.transaction() as connection:
+                connection.execute("UPDATE workers SET last_seen = ? WHERE id = ?", (time.time(), worker["id"]))
+        return worker
 
     def update_profile(self, worker: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
         """Self-reported hardware/model description shown on profiles (display only; never scored)."""
