@@ -1278,11 +1278,22 @@
     node.className = `badge b-${tone || "neutral"}`;
   }
   function runOnce(task, walk, seconds) {
-    return new Promise((resolve, reject) => {
-      if (!walker.worker) walker.worker = new Worker(asset(walker.engine === "webgpu" ? "/static/dp-gpu-worker.js" : "/static/dp-worker.js"));
-      walker.worker.onmessage = (event) => resolve(event.data);
+    return new Promise(async (resolve, reject) => {
+      // curve tasks always walk on the CPU worker with curve math; safe-prime uses the chosen engine
+      const file = isEc(task) ? "/static/dp-ec-worker.js"
+        : (walker.engine === "webgpu" ? "/static/dp-gpu-worker.js" : "/static/dp-worker.js");
+      if (walker.worker && walker.workerFile !== file) { walker.worker.terminate(); walker.worker = null; }
+      if (!walker.worker) { walker.worker = new Worker(asset(file)); walker.workerFile = file; }
+      const message = { task, walk, seconds, maxPoints: 20000 };
+      if (isEc(task)) {
+        if (!state.curves) { try { state.curves = (await getJSON("/api/curves")).curves; } catch { state.curves = []; } }
+        const cv = (state.curves || []).find((c) => c.key === task.kind);
+        if (!cv) return reject(new Error(`no parameters for curve ${task.kind}`));
+        message.curve = cv;
+      }
+      walker.worker.onmessage = (event) => event.data && event.data.error ? reject(new Error(event.data.error)) : resolve(event.data);
       walker.worker.onerror = (event) => reject(new Error(event.message || "walker failed"));
-      walker.worker.postMessage({ task, walk, seconds, maxPoints: 20000 });
+      walker.worker.postMessage(message);
     });
   }
   const GPU_HELP = "To use your GPU in Chrome or Edge: turn on Settings → System → “Use graphics acceleration when available”, open chrome://gpu and check that WebGPU says “Hardware accelerated”, then reload this page. On Linux, if it still fails, enable chrome://flags/#enable-vulkan. Safari 26+ and Firefox 141+ also support WebGPU.";
@@ -1358,19 +1369,20 @@
     const pct = Math.min(100, taskPct(task).pct);
     $("walk-progress").textContent = `${pctText(pct)} of expected`;
     $("walk-bar").style.width = `${pct.toFixed(1)}%`;
-    $("walk-task").replaceChildren(h("b", {}, `Task #${task.id}: ${task.bits}-bit group`), h("span", { class: "muted" }, ` · ${int(task.points_count)} points from everyone so far · find x with g^x = h mod p`));
+    $("walk-task").replaceChildren(h("b", {}, isEc(task) ? `Task #${task.id}: ${task.display || task.kind}` : `Task #${task.id}: ${task.bits}-bit group`),
+      h("span", { class: "muted" }, isEc(task)
+        ? ` · ${int(task.points_count)} points from everyone so far · walk the curve: each step is a point addition (a full solve is ~2^128 ops — this measures pooled walking)`
+        : ` · ${int(task.points_count)} points from everyone so far · find x with g^x = h mod p`));
   }
   async function walkLoop() {
     while (walker.running) {
       const tasks = await getJSON("/api/rho/tasks");
-      // the in-tab walker does modular arithmetic only; curve tasks need curve math it does not have
+      // prefer the winnable safe-prime puzzle; walk curve tasks (CPU curve walker) otherwise
       const open = tasks.filter((t) => t.status === "open");
-      const task = open.filter((t) => !isEc(t)).sort((a, b) => a.bits - b.bits)[0];
+      const task = open.filter((t) => !isEc(t)).sort((a, b) => a.bits - b.bits)[0] || open[0];
       if (!task) {
         setWalkState("waiting for a task", "warn");
-        if (!walker.solvedNote) $("walk-message").textContent = open.length
-          ? "Only curve tasks are open; the in-tab walker cannot walk curves yet (Python workers can: dlog-worker --mode rho)."
-          : "No open rho task right now. This tab will start walking as soon as one is created.";
+        if (!walker.solvedNote) $("walk-message").textContent = "No open rho task right now. This tab will start walking as soon as one is created.";
         await new Promise((resolve) => setTimeout(resolve, 15000));
         continue;
       }
