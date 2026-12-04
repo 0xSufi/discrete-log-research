@@ -71,4 +71,39 @@ def decomp3Count (n f B : ℕ) (V : FB) : ℕ :=
   ((List.range (2 ^ n)).filter
     (fun z => us.any fun u => els.any fun x₃ => s3 n f B u x₃ z == 0)).length
 
+/-! ## Parametric factor bases for general (∀ n) statements
+
+The discovery loop's general-proof mode states a conjecture as `∀ n, lo ≤ n → n ≤ hi → …`
+with the field modulus and the factor base computed *from n* by the definitions below, instead
+of a conjunction of per-n instances.  The `example`s after each definition pin the parametric
+form to the explicit per-n form used by instance statements (checked at build time). -/
+
+/-- The field modulus table (same values as `dlog_discovery.field.MODULI`); 0 outside 8..16. -/
+def modulusOf : ℕ → ℕ
+  | 8 => 0x11B
+  | 9 => 0x211
+  | 10 => 0x409
+  | 11 => 0x805
+  | 12 => 0x1009
+  | 13 => 0x201B
+  | 14 => 0x4021
+  | 15 => 0x8003
+  | 16 => 0x1002B
+  | _ => 0
+
+/-- `span{1, α, …, α^{k-1}}` (basis masks `2^i`, valid for `k ≤ n`). -/
+def lowdegFB (k : ℕ) : FB := .span ((List.range k).map (2 ^ ·))
+
+/-- `span{α^s, …, α^{s+k-1}}` (masks `2^{s+i}`, valid for `s + k ≤ n`). -/
+def shiftedFB (s k : ℕ) : FB := .span ((List.range k).map (fun i => 2 ^ (s + i)))
+
+/-- `span{1, α^{2^j}, α^{2·2^j}, …}`: Frobenius-twisted low-degree basis (as in the Python
+`frobenius` kind, `pow n f (2^i) (2^j)`). -/
+def frobeniusFB (n f k j : ℕ) : FB := .span ((List.range k).map (fun i => pow n f (2 ^ i) (2 ^ j)))
+
+example : lowdegFB 4 = FB.span [1, 2, 4, 8] := rfl
+example : shiftedFB 2 3 = FB.span [4, 8, 16] := rfl
+example : frobeniusFB 8 0x11B 3 1 = FB.span [1, 4, 16] := rfl
+example : modulusOf 8 = 0x11B ∧ modulusOf 16 = 0x1002B ∧ modulusOf 7 = 0 := ⟨rfl, rfl, rfl⟩
+
 end Semaev.Finite

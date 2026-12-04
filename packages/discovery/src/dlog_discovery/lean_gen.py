@@ -99,6 +99,122 @@ def theorem_name(conj: dict) -> str:
     return f"conj_{digest}"
 
 
+def general_name(conj: dict) -> str:
+    digest = hashlib.sha256(("general:" + repr(sorted(conj.items()))).encode()).hexdigest()[:10]
+    return f"conjgen_{digest}"
+
+
+def _k_term(k: object) -> str | None:
+    """A Lean Nat term for a factor-base dimension (int or an expression in n)."""
+    if isinstance(k, int):
+        return str(k)
+    try:
+        expr = lean_int_expr(str(k), {"n": "(n : ℤ)"})
+    except (ValueError, KeyError, SyntaxError):
+        return None
+    return f"({expr}).toNat"
+
+
+def _parametric_fb(fb: dict, field: str) -> str | None:
+    """A Lean FB term computed from n, for the binary factor-base kinds that admit one."""
+    if field == "Fp":
+        return None  # Fp sides are rendered directly from the k term in general_statement
+    k = _k_term(fb.get("k", "ceil(n/2)"))
+    if k is None:
+        return None
+    kind = fb["kind"]
+    if kind == "lowdeg":
+        return f"(lowdegFB {k})"
+    if kind == "shifted":
+        return f"(shiftedFB {int(fb.get('shift', 1))} {k})"
+    if kind == "frobenius":
+        return f"(frobeniusFB n (modulusOf n) {k} {int(fb.get('power', 1))})"
+    if kind == "power_image":
+        return f"(FB.powImage {k} {int(fb.get('exponent', 3))})"
+    return None  # 'random' bases are defined by Python's RNG and have no parametric form
+
+
+def _shifted_ok(conj: dict) -> bool:
+    """Shifted bases need s + k - 1 < n at every n in the range (masks must be < 2^n)."""
+    lo, hi = conj["n_range"]
+    for fb in (conj["factor_base"], conj["rhs"].get("factor_base")):
+        if fb and fb["kind"] == "shifted":
+            s = int(fb.get("shift", 1))
+            for n in range(lo, hi + 1):
+                try:
+                    if s + resolve_k(fb, n) > n:
+                        return False
+                except ValueError:
+                    return False
+    return True
+
+
+def general_statement(conj: dict) -> str | None:
+    """The conjecture as ONE universally quantified Lean statement over its full n range,
+    with the modulus/prime and factor base computed from n (modulusOf/primeOf/parametric
+    factor bases).  None when the spec has no parametric form."""
+    if not lean_supported(conj) or not _shifted_ok(conj):
+        return None
+    lo, hi = conj["n_range"]
+    field = conj.get("field", "F2n")
+    rel = LEAN_REL[conj["relation"]]
+    quantity = conj["quantity"]
+
+    def side(fb: dict) -> str | None:
+        k = _k_term(fb.get("k", "ceil(n/2)"))
+        if k is None:
+            return None
+        if field == "Fp":
+            if quantity == "fb_size":
+                return f"((fpFbSize {k} : Nat) : ℤ)"
+            return f"((fpDecomp2Count (primeOf n) (intervalFB {k}) : Nat) : ℤ)"
+        fb_term = _parametric_fb(fb, field)
+        if fb_term is None:
+            return None
+        return f"(({LEAN_QUANTITY[quantity]} n (modulusOf n) {conj['B']} {fb_term} : Nat) : ℤ)"
+
+    lhs = side(conj["factor_base"])
+    if lhs is None:
+        return None
+    rhs_fb = conj["rhs"].get("factor_base")
+    if rhs_fb is not None:
+        rhs = side(rhs_fb)
+        if rhs is None:
+            return None
+    else:
+        try:
+            # k in the rhs is the first factor base's dimension, as a Nat term coerced to ℤ
+            k_expr = _k_term(conj["factor_base"].get("k", "ceil(n/2)"))
+            rhs = lean_int_expr(conj["rhs"]["expr"], {"n": "(n : ℤ)", "k": f"(({k_expr}) : ℤ)"})
+        except (ValueError, KeyError, SyntaxError):
+            return None
+    return f"∀ n : Nat, {lo} ≤ n → n ≤ {hi} →\n    {lhs} {rel} {rhs}"
+
+
+def render_general(conj: dict, proof: str) -> str | None:
+    """A lake-checkable file proving the general (∀ n) form; the statement is rendered here,
+    never taken from the worker."""
+    stmt = general_statement(conj)
+    if stmt is None:
+        return None
+    name = general_name(conj)
+    lo, hi = conj["n_range"]
+    comment = (conj["title"] + "\n\n" + conj["statement"]).replace("-/", "- /")
+    if conj.get("field", "F2n") == "Fp":
+        header = "import Semaev.FiniteP\nimport Mathlib.Tactic.IntervalCases\n\nopen Semaev.FiniteP\n\n"
+        setting = "F_p with p the least prime >= 2^n (primeOf), curve y^2 = x^3 + x + 1"
+    else:
+        header = "import Semaev.Finite\nimport Mathlib.Tactic.IntervalCases\n\nopen Semaev.Finite\n\n"
+        setting = f"B = {conj['B']}"
+    return (
+        header +
+        f"/-- {comment}\n\nGeneral (universally quantified) form over the full range "
+        f"[{lo}, {hi}] ({setting}). -/\n"
+        f"theorem {name} :\n    {stmt} := by\n  {proof.strip()}\n\n"
+        f"#print axioms {name}\n"
+    )
+
+
 def render(conj: dict, proof: str) -> str:
     name = theorem_name(conj)
     lo, hi = conj["n_range"]
@@ -127,6 +243,9 @@ def render(conj: dict, proof: str) -> str:
 PROOF_TOKEN = re.compile(
     r"\s+|refine|constructor|and_intros|exact|rfl|decide|native_decide|norm_num|simp_arith|simp|omega|"
     r"first|all_goals|any_goals|repeat|\+kernel|set_option|maxHeartbeats|maxRecDepth|in(?![\w])|\d{1,8}|"
+    r"intro|intros|interval_cases|rename_i|case(?![\w])|"
+    # bound-variable names for intro/interval_cases: n, k, h, h1, h2, hn, hl, hh, ...
+    r"[nhk][a-z]?[0-9]?(?![\w])|"
     r"\?_|⟨|⟩|,|<;>|·|\||\(|\)")
 
 

@@ -70,7 +70,7 @@
     pending: "warn", survived: "warn", open: "warn",
     rejected: "bad", invalid: "bad", crashed: "bad",
   };
-  const badge = (status, title) => h("span", { class: `badge b-${TONE[status] || "neutral"}`, title }, status || "unknown");
+  const badge = (status, title, label) => h("span", { class: `badge b-${TONE[status] || "neutral"}`, title }, label || status || "unknown");
   function empty(tbody, cols, text) { tbody.replaceChildren(h("tr", {}, h("td", { colspan: cols, class: "empty" }, text))); }
   function toast(text) {
     const node = $("toast");
@@ -548,7 +548,7 @@
     const tbody = $("conj-table").tBodies[0];
     if (!rows.length) return empty(tbody, 6, items.length ? "No conjectures match." : "No conjectures yet. Start a worker with --mode conjecture.");
     tbody.replaceChildren(...rows.map((c) => h("tr", { class: "clickable", onclick: () => { location.hash = `#/conjectures/${c.id}`; } },
-      h("td", { class: "id" }, `#${c.id}`), h("td", {}, badge(c.status, c.server_note)),
+      h("td", { class: "id" }, `#${c.id}`), h("td", {}, badge(c.status, c.server_note, c.status === "proved" && c.proof_scope === "general" ? "proved · general" : null)),
       h("td", {}, h("div", { class: "title" }, c.title), c.statement ? h("div", { class: "sub" }, c.statement.length > 180 ? c.statement.slice(0, 180) + "…" : c.statement) : null),
       h("td", { class: "sub" }, conjectureEvidence(c)), h("td", {}, c.contributor), h("td", {}, time(c.created_at)))));
     const notes = state.dash.research_notes || [];
@@ -1090,7 +1090,9 @@
   function showConjecture(c) {
     const spec = c.spec || {};
     const verdict = {
-      proved: ["ok", "Proved in Lean and re-checked by the coordinator."],
+      proved: ["ok", c.proof_scope === "general"
+        ? "Proved in Lean as ONE universally quantified statement (∀ n in the range) and re-checked by the coordinator."
+        : "Proved in Lean and re-checked by the coordinator."],
       falsified: ["info", "Refuted: the coordinator re-evaluated the counterexample below."],
       survived: ["warn", "Survived every Python check; no Lean proof (yet)."],
       open: ["warn", "Not refuted, not proved."], invalid: ["bad", "Rejected: not a well-formed conjecture."],

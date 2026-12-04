@@ -47,6 +47,7 @@ class ConjectureSubmission(BaseModel):
     counterexample: dict[str, Any] | None = None
     falsification: dict[str, Any] = Field(default_factory=dict)
     proof_tactic: str | None = Field(default=None, max_length=4000)
+    proof_scope: Literal["instances", "general"] = "instances"
     proof_attempts: list[Any] = Field(default_factory=list)
     model: str | None = Field(default=None, max_length=160)
     seeds: list[int] = Field(default_factory=list)

@@ -306,7 +306,9 @@ def lean_int_expr(text: str, env: dict[str, int], int_notation: str = "ℤ") -> 
         if isinstance(node, _ast.Constant):
             return f"({node.value} : {int_notation})"
         if isinstance(node, _ast.Name):
-            return f"({env[node.id]} : {int_notation})"
+            value = env[node.id]
+            # a string env value is an already-formed term (e.g. "(n : ℤ)") for symbolic mode
+            return f"({value})" if isinstance(value, str) else f"({value} : {int_notation})"
         if isinstance(node, _ast.BinOp):
             op = {_ast.Add: "+", _ast.Sub: "-", _ast.Mult: "*", _ast.FloorDiv: "/", _ast.Mod: "%"}.get(type(node.op))
             if isinstance(node.op, _ast.Pow):

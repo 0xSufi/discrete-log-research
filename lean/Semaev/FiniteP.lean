@@ -32,6 +32,20 @@ def liftable (p x : Nat) : Bool :=
 /-- The interval factor base `{2, ..., 2^k}`. -/
 def intervalFB (k : Nat) : List Nat := List.range' 2 (2 ^ k - 1)
 
+/-- The field prime for size parameter n (least prime ≥ 2^n; same table as the Python
+`smallest_prime_at_least`); 0 outside 8..16. -/
+def primeOf : Nat → Nat
+  | 8 => 257
+  | 9 => 521
+  | 10 => 1031
+  | 11 => 2053
+  | 12 => 4099
+  | 13 => 8209
+  | 14 => 16411
+  | 15 => 32771
+  | 16 => 65537
+  | _ => 0
+
 /-- `|V|` for the interval factor base. -/
 def fpFbSize (k : Nat) : Nat := 2 ^ k - 1
 

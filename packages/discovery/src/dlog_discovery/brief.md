@@ -48,3 +48,14 @@ Reply with exactly one JSON object and nothing else:
  "quantity": "...", "field": "F2n" (default) or "Fp", "factor_base": {...}, "B": 1, "t": 2,
  "relation": "==|<=|>=|<|>", "rhs": {"expr": "..."} or {"factor_base": {...}},
  "n_range": [lo, hi]}
+
+## Proofs
+
+When submitting a proof (`status: "proved"`), you may set `"proof_scope": "general"` and a
+multi-line tactic block (continuation lines indented) proving the conjecture's *general* form:
+`∀ n, lo ≤ n → n ≤ hi → <claim n>`, with the modulus/prime and factor base computed from n by
+the coordinator's Lean definitions (`modulusOf`, `primeOf`, `lowdegFB`, `shiftedFB`,
+`frobeniusFB`, `intervalFB`). The coordinator renders the statement itself and lake-checks your
+tactics; a typical proof is `intro n h1 h2` then `interval_cases n <;> decide`. General proofs
+earn 60 points instead of 30 and are labelled `proved · general`. Random factor bases have no
+general form.

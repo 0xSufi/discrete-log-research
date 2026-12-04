@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS conjectures (
     lean_statement TEXT,
     proof_tactic TEXT,
     proof_file TEXT,
+    proof_scope TEXT NOT NULL DEFAULT 'instances',  -- 'instances' or 'general' (universally quantified)
     axioms_json TEXT NOT NULL DEFAULT '[]',
     attempts_json TEXT NOT NULL DEFAULT '[]',
     model TEXT NOT NULL DEFAULT '',
@@ -142,6 +143,7 @@ CREATE INDEX IF NOT EXISTS idx_rho_jobs_claim ON rho_jobs(status, kind, lease_ex
 """
 
 POINTS_PROVED = 30
+POINTS_PROVED_GENERAL = 60  # a universally quantified (general-form) Lean proof
 POINTS_FALSIFIED = 15
 POINTS_RHO_ACCEPTED = 100
 POINTS_RHO_VERIFIED_EXPERIMENT = 10
@@ -185,6 +187,9 @@ class TrackService:
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(rho_experiments)")}
             if "kind" not in columns:
                 connection.execute("ALTER TABLE rho_experiments ADD COLUMN kind TEXT NOT NULL DEFAULT 'safe-prime'")
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(conjectures)")}
+            if "proof_scope" not in columns:
+                connection.execute("ALTER TABLE conjectures ADD COLUMN proof_scope TEXT NOT NULL DEFAULT 'instances'")
         with self.db.transaction() as connection:
             self._seed(connection)
             self._seed_curve_campaigns(connection)
@@ -284,20 +289,32 @@ class TrackService:
                     note = f"claimed counterexample rejected: {error}"
             elif claimed == "proved":
                 tactic = str(record.get("proof_tactic") or "")
+                scope = str(record.get("proof_scope") or "instances")
+                if scope not in ("instances", "general"):
+                    scope = "instances"
                 problem = proof_is_admissible(tactic) if tactic else "no proof tactic submitted"
-                if problem or not lean_supported(conj) or statement(conj) is None:
-                    status, note = "open", f"proof not accepted: {problem or 'no Lean statement for this spec'}"
+                from dlog_discovery.lean_gen import general_statement, render_general
+
+                general = scope == "general"
+                has_statement = (general_statement(conj) is not None) if general else (
+                    lean_supported(conj) and statement(conj) is not None)
+                if problem or not has_statement:
+                    missing = "no general (universally quantified) Lean statement for this spec" if general \
+                        else "no Lean statement for this spec"
+                    status, note = "open", f"proof not accepted: {problem or missing}"
                 elif not self.lean_check:
                     status, note = "survived", "proof pending: this coordinator has no Lean toolchain"
                 else:
-                    lean_stmt = statement(conj)
-                    proof_file = render(conj, tactic)
+                    lean_stmt = general_statement(conj) if general else statement(conj)
+                    proof_file = render_general(conj, tactic) if general else render(conj, tactic)
                     check = lake_check(proof_file, timeout=900)
                     axioms = check["axioms"]
                     if check["ok"]:
-                        points = POINTS_PROVED
-                        note = ("checked by Lean and independently replayed by leanchecker" if check.get("replayed")
-                                else "lake-checked by the coordinator") + (" (uses native_decide)" if check["uses_native"] else "")
+                        points = POINTS_PROVED_GENERAL if general else POINTS_PROVED
+                        note = (("general (universally quantified) proof, " if general else "")
+                                + ("checked by Lean and independently replayed by leanchecker" if check.get("replayed")
+                                   else "lake-checked by the coordinator")
+                                + (" (uses native_decide)" if check["uses_native"] else ""))
                     else:
                         status, note = "open", "coordinator lake check failed: " + check["output"][-500:]
             if conj is not None and lean_stmt is None and lean_supported(conj):
@@ -306,13 +323,15 @@ class TrackService:
         with self.db.transaction() as connection:
             conjecture_id = connection.execute(
                 """INSERT INTO conjectures(author_id, worker_id, title, statement, spec_json, status, claimed_status,
-                    counterexample_json, falsification_json, lean_statement, proof_tactic, proof_file, axioms_json,
-                    attempts_json, model, seeds_json, server_note, points, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    counterexample_json, falsification_json, lean_statement, proof_tactic, proof_file, proof_scope,
+                    axioms_json, attempts_json, model, seeds_json, server_note, points, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (worker["contributor_id"], worker["id"], title, (conj or {}).get("statement", ""),
                  self.dumps(conj if conj is not None else {"raw": str(raw)[:4000]}), status, claimed,
                  self.dumps(counterexample), self.dumps(_trim(record.get("falsification") or {})), lean_stmt, tactic,
-                 proof_file, self.dumps(axioms), self.dumps(_trim(record.get("proof_attempts") or [])),
+                 proof_file, "general" if (status == "proved" and str(record.get("proof_scope")) == "general")
+                 else "instances",
+                 self.dumps(axioms), self.dumps(_trim(record.get("proof_attempts") or [])),
                  str(record.get("model") or "")[:160], self.dumps(record.get("seeds") or []), note[:2000], points,
                  self.now()),
             ).lastrowid
@@ -322,7 +341,7 @@ class TrackService:
     def list_conjectures(self, limit: int = 100, status: str | None = None) -> dict[str, Any]:
         limit = max(1, min(limit, 500))
         query = """SELECT k.id, k.title, k.statement, k.status, k.claimed_status, k.model, k.points, k.server_note,
-                    k.counterexample_json, k.axioms_json, k.seeds_json, k.created_at, c.handle
+                    k.proof_scope, k.counterexample_json, k.axioms_json, k.seeds_json, k.created_at, c.handle
                    FROM conjectures k JOIN contributors c ON c.id = k.author_id"""
         parameters: list[Any] = []
         if status:
