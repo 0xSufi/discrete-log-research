@@ -1387,6 +1387,8 @@
       ...open.map((t) => h("option", { value: String(t.id) }, `#${t.id} · ${taskName(t)}`)));
     select.value = walker.target || "";
   }
+  // Populate choices before the walker starts, so every open curve is visible immediately.
+  getJSON("/api/rho/tasks").then((tasks) => updateWalkTargets(tasks.filter((t) => t.status === "open"))).catch(() => {});
   $("walk-target").addEventListener("change", (event) => {
     walker.target = event.target.value;
     if (walker.target) { localStorage.setItem("dlog.walk.target", walker.target); }
