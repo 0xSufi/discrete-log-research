@@ -497,7 +497,8 @@ function buildInputs(task, walk, curve) {
   const walks = THREADS * W;
 
   const { O, ENTRY, code } = shaderSource(L, r);
-  const params = new Uint32Array(O.MU + L + 1);
+  // loadBar reads a full 2L+2-limb vector from every offset, including MU.
+  const params = new Uint32Array(O.MU + 2 * L + 2);
   const put = (off, v) => { for (let k = 0; k < L; k++) { params[off + k] = Number((v >> BigInt(16 * k)) & 0xffffn); } };
   // -p^-1 mod 2^16 by Newton iteration
   const p0 = P & 0xffffn;
