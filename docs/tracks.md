@@ -198,11 +198,14 @@ verified, and both sides of every collision always are — a forged point can wa
 but can never forge a solution, since a collision only counts if the candidate logarithm
 passes `encode(x·G) == h`. The dashboard labels these tasks with the curve's display name and
 shows the same fraction-of-expected-steps bar with an explicit walk-quality caveat; the in-tab
-browser walker walks them too (`dp-ec-worker.js`, CPU only): a bit-exact port of the Python
+browser walker walks them too (`dp-ec-worker.js`, CPU): a bit-exact port of the Python
 walk — encoded points, shared table, same partition and mask — with Montgomery batch inversion
 across ~48 parallel walks and chained walk starts (`start_i = start_{i-1} + (G + H)`), so a
 visitor tab does tens of thousands of curve steps per second and its points collide with
-Python walkers'. The admin panel
+Python walkers'. An optional WebGPU compute walker (`dp-ec-gpu-worker.js`) runs the same walk
+on the GPU when available: 16-bit-limb arithmetic with Barrett reduction and binary-GCD
+inversion, batched per-thread inversions, and CPU-precomputed initial starts. It falls back to
+the CPU worker on setup or shader failure; the host and the coordinator verify returned points. The admin panel
 creates them from the "Rho puzzles" kind selector.
 
 **Curve improvement campaigns.** Each registered curve has its own champion lineage

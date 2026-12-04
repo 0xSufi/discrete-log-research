@@ -1279,8 +1279,10 @@
   }
   function runOnce(task, walk, seconds) {
     return new Promise(async (resolve, reject) => {
-      // curve tasks always walk on the CPU worker with curve math; safe-prime uses the chosen engine
-      const file = isEc(task) ? "/static/dp-ec-worker.js"
+      // curve tasks use the curve CPU walker unless WebGPU is available; runBatch falls back
+      // to the curve CPU worker if GPU setup or the GPU shader fails. Safe-prime keeps its engine.
+      const file = isEc(task)
+        ? (walker.engine === "webgpu" ? "/static/dp-ec-gpu-worker.js" : "/static/dp-ec-worker.js")
         : (walker.engine === "webgpu" ? "/static/dp-gpu-worker.js" : "/static/dp-worker.js");
       if (walker.worker && walker.workerFile !== file) { walker.worker.terminate(); walker.worker = null; }
       if (!walker.worker) { walker.worker = new Worker(asset(file)); walker.workerFile = file; }
