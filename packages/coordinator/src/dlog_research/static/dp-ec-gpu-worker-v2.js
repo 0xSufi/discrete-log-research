@@ -580,7 +580,7 @@ async function setup(task, walk, curve) {
   device.queue.writeBuffer(stateBuf, 0, initialState);
   const ringBytes = (2 + RING * ENTRY) * 4;
   const ringBuf = device.createBuffer({ size: ringBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-  const readBuf = device.createBuffer({ size: ringBytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_SRC });
+  const readBuf = device.createBuffer({ size: ringBytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
   const paramsBuf = device.createBuffer({ size: params.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(paramsBuf, 0, params);
   const tableBuf = device.createBuffer({ size: table.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
