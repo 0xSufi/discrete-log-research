@@ -574,6 +574,15 @@
           h("div", {}, h("b", {}, champ.contributor), "author")));
       card.onclick = () => { location.hash = `#/rho/${champ.id}`; };
     }
+    const curveChamps = rho.curve_campaigns || [];
+    const champIds = new Set([rho.champion_id, ...curveChamps.map((c) => c.champion_id)]);
+    $("rho-curve-champions").replaceChildren(...curveChamps.map((c) =>
+      h("a", { class: "champion mini", href: `#/rho/${c.champion_id}` },
+        h("p", { class: "kicker" }, `${c.kind} champion · #${c.champion_id}`),
+        h("h2", {}, c.description),
+        h("div", { class: "facts" },
+          h("div", {}, h("b", {}, c.ops_ratio ? `${fixed(c.ops_ratio, 3)}×` : "—"), "ops per step vs parent"),
+          h("div", {}, h("b", {}, c.ci_low ? `${fixed(c.ci_low, 2)}–${fixed(c.ci_high, 2)}` : "—"), "95% CI")))));
     const open = rho.tasks.filter((t) => t.status === "open");
     $("rho-tasks").replaceChildren(...(open.length ? open.map(taskRow) : [h("p", { class: "muted" }, "No open puzzle right now. The coordinator opens the next one after a solve (or an admin creates one with POST /api/rho/tasks).")]));
     renderTaskHistory();
@@ -584,12 +593,14 @@
     if (!rows.length) return empty(tbody, 7, "No experiments match.");
     tbody.replaceChildren(...rows.map((e) => {
       const v = e.verification || {};
+      const suite = e.kind && e.kind !== "safe-prime" ? e.kind : "safe-prime";
       return h("tr", { class: "clickable", onclick: () => { location.hash = `#/rho/${e.id}`; } },
-        h("td", { class: "id" }, `#${e.id}${e.id === rho.champion_id ? " ★" : ""}`), h("td", {}, badge(e.status, e.reason)),
-        h("td", {}, h("div", { class: "title" }, e.description), e.reason ? h("div", { class: "sub" }, e.reason) : null),
+        h("td", { class: "id" }, `#${e.id}${champIds.has(e.id) ? " ★" : ""}`), h("td", {}, badge(e.status, e.reason)),
+        h("td", {}, h("div", { class: "title" }, e.description),
+          h("div", { class: "sub" }, suite, e.reason ? ` · ${e.reason}` : "")),
         h("td", { class: `num ${num(e.ci_low) > 1 ? "good" : ""}` }, e.ops_ratio ? `${fixed(e.ops_ratio, 3)}×` : "—"),
         h("td", { class: "sub" }, e.ci_low ? `${fixed(e.ci_low, 2)} – ${fixed(e.ci_high, 2)}` : "—"),
-        h("td", { class: "num" }, v.candidate ? int(v.candidate.mean_ops) : "—"), h("td", {}, e.contributor));
+        h("td", { class: "num" }, v.candidate && v.candidate.mean_ops ? int(v.candidate.mean_ops) : (v.candidate && v.candidate.mean_ops_per_step ? `${fixed(v.candidate.mean_ops_per_step, 2)}/step` : "—")), h("td", {}, e.contributor));
     }));
   }
 
@@ -1129,17 +1140,24 @@
     const v = e.verification_metrics || {};
     const p = e.public_metrics || {};
     const cases = v.cases || [];
+    const isEc = e.kind && e.kind !== "safe-prime";
     const tone = { accepted: "ok", rejected: "bad", superseded: "info", pending: "warn", crashed: "bad", invalid: "bad", baseline: "info" }[e.status] || "warn";
+    const rateBlock = (label, m) => (m && m.mean_ops_per_step !== undefined) ? [label, `${fixed(m.mean_ops_per_step, 3)} ops/step`] : null;
     openDrawer(`Rho experiment #${e.id} · ${e.status}`, e.description, [
       h("div", { class: `callout ${tone}` }, e.reason || (e.status === "baseline" ? "The original champion." : e.status)),
-      section("Hidden-suite verification", facts([["Ops ratio (parent / candidate)", e.ops_ratio ? `${fixed(e.ops_ratio)}×` : "—"], ["95% CI", e.ci_low ? `${fixed(e.ci_low)} – ${fixed(e.ci_high)}` : "—"],
-        opsBlock("Candidate mean ops", v.candidate), opsBlock("Parent mean ops", v.parent), ["Correct", v.total ? `${v.correct} / ${v.total}` : null],
+      section("Hidden-suite verification", facts([["Campaign", e.kind || "safe-prime"],
+        ["Ops ratio (parent / candidate)", e.ops_ratio ? `${fixed(e.ops_ratio)}×` : "—"], ["95% CI", e.ci_low ? `${fixed(e.ci_low)} – ${fixed(e.ci_high)}` : "—"],
+        ...(isEc ? [rateBlock("Candidate ops/step", v.candidate), rateBlock("Parent ops/step", v.parent)]
+                 : [opsBlock("Candidate mean ops", v.candidate), opsBlock("Parent mean ops", v.parent), ["Correct", v.total ? `${v.correct} / ${v.total}` : null]]),
         ["Candidate mean ms", v.candidate ? fixed(v.candidate.mean_ms, 1) : null]].filter(Boolean))),
-      p.candidate ? section("Author's public-case run", facts([["Ops ratio", `${fixed(p.ops_ratio)}×`], opsBlock("Candidate mean ops", p.candidate), opsBlock("Parent mean ops", p.parent)].filter(Boolean))) : null,
+      p.candidate ? section("Author's public-case run", facts([["Ops ratio", `${fixed(p.ops_ratio)}×`],
+        ...(isEc ? [rateBlock("Candidate ops/step", p.candidate), rateBlock("Parent ops/step", p.parent)]
+                 : [opsBlock("Candidate mean ops", p.candidate), opsBlock("Parent mean ops", p.parent)])].filter(Boolean))) : null,
       facts([["Author", e.contributor], ["Model", e.model], ["Parent", e.parent_id ? `#${e.parent_id}` : null], ["Submitted", new Date(e.created_at).toLocaleString()]]),
-      cases.length ? section(`Per-case operation counts (${cases.length})`, h("div", { class: "table-wrap" }, h("table", { class: "table" },
-        h("thead", {}, h("tr", {}, h("th", {}, "Case"), h("th", { class: "num" }, "Parent"), h("th", { class: "num" }, "Candidate"), h("th", {}, "OK"))),
-        h("tbody", {}, cases.slice(0, 60).map((c) => h("tr", {}, h("td", { class: "sub" }, c.id.split("-").slice(-2).join("-")), h("td", { class: "num" }, int(c.parent_ops)), h("td", { class: "num" }, int(c.candidate_ops)), h("td", {}, c.correct ? "✓" : "✗"))))))) : null,
+      cases.length ? section(`Per-case ${isEc ? "walk counts" : "operation counts"} (${cases.length})`, h("div", { class: "table-wrap" }, h("table", { class: "table" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Case"), h("th", { class: "num" }, "Parent"), h("th", { class: "num" }, "Candidate"), isEc ? h("th", { class: "num" }, "Steps (p/c)") : h("th", {}, "OK"))),
+        h("tbody", {}, cases.slice(0, 60).map((c) => h("tr", {}, h("td", { class: "sub" }, c.id.split("-").slice(-2).join("-")), h("td", { class: "num" }, int(c.parent_ops)), h("td", { class: "num" }, int(c.candidate_ops)),
+          isEc ? h("td", { class: "num sub" }, `${int(c.parent_steps)} / ${int(c.candidate_steps)}`) : h("td", {}, c.correct ? "✓" : "✗"))))))) : null,
       e.source ? section("Source", h("div", {}, copyButton(e.source, "Copy source")), pre(e.source)) : null,
     ]);
   }

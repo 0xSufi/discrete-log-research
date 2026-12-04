@@ -160,3 +160,25 @@ def test_verify_point_unit():
     assert ec.verify_point(x, 6, 0, h)
     assert not ec.verify_point(x, 2, 1, h)
     assert not ec.verify_point(2 * 3, 1, 1, h)  # invalid encoding
+
+
+def test_compare_generic_ec_metrics():
+    from dlog_rho.runner import compare_generic
+
+    source = files("dlog_rho.solvers").joinpath("ec_baseline.py").read_text()
+    source = source.replace("STEP_TARGET = 20000", "STEP_TARGET = 800")
+    cases = ec.make_cases("cmp-unit", targets=2)
+    metrics, raw = compare_generic(source, source, cases, sandbox=False, timeout=300)
+    assert raw["ok"], raw
+    assert metrics["suite_id"] == "rho-ec-secp256k1"
+    assert len(metrics["cases"]) == 2
+    for row in metrics["cases"]:
+        assert row["parent_steps"] == row["candidate_steps"] == 800
+        assert row["parent_dps"] == row["candidate_dps"] > 0
+    # identical solvers: ratio 1 and the CI straddles it
+    assert metrics["ops_ratio"] == 1.0
+    low, high = metrics["ops_ratio_ci95"]
+    assert low <= 1.0 <= high
+    # a solver that returns no telemetry is an error, not a comparison
+    bad, err = compare_generic(source, "def solve(G, g, h):\n    return 5\n", cases, sandbox=False, timeout=60)
+    assert bad == {} and "telemetry" in err["error"]

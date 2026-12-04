@@ -70,6 +70,15 @@ def summarize(result: dict[str, Any]) -> dict[str, Any]:
             "correct": result["correct"], "total": result["total"], "all_correct": result["all_correct"]}
 
 
+def walk_telemetry(case: dict[str, Any]) -> tuple[int, int]:
+    """(steps, distinguished_points) from an EC case's answer, or (0, 0) if missing."""
+    try:
+        value = int(case["answer"])
+    except (KeyError, TypeError, ValueError):
+        return 0, 0
+    return value >> 32, value & 0xFFFFFFFF
+
+
 def compare_generic(parent: str, candidate: str, cases: list[dict], *, sandbox: bool = True,
                     timeout: float = 900) -> tuple[dict[str, Any], dict[str, Any]]:
     parent_run = run_generic(parent, cases, sandbox=sandbox, timeout=timeout)
@@ -78,6 +87,37 @@ def compare_generic(parent: str, candidate: str, cases: list[dict], *, sandbox: 
     candidate_run = run_generic(candidate, cases, sandbox=sandbox, timeout=timeout)
     if not candidate_run.get("ok"):
         return {}, candidate_run
+    is_ec = bool(cases) and cases[0].get("kind", "safe-prime") != "safe-prime"
+    if is_ec:
+        # curve cases: correctness is unattainable; compare ops per walked step instead
+        case_rows = []
+        parent_rate, candidate_rate = [], []
+        for a, b in zip(parent_run["cases"], candidate_run["cases"]):
+            p_steps, p_dps = walk_telemetry(a)
+            c_steps, c_dps = walk_telemetry(b)
+            row = {"id": a["id"], "parent_ops": a["ops"], "candidate_ops": b["ops"],
+                   "parent_steps": p_steps, "candidate_steps": c_steps,
+                   "parent_dps": p_dps, "candidate_dps": c_dps,
+                   "parent_ms": a["ms"], "candidate_ms": b["ms"]}
+            if p_steps > 0 and c_steps > 0:
+                parent_rate.append(a["ops"] / p_steps)
+                candidate_rate.append(b["ops"] / c_steps)
+            case_rows.append(row)
+        if len(parent_rate) < len(case_rows):
+            return {}, {"ok": False, "error": "walk telemetry missing: solvers must return (steps << 32) | dps"}
+        stats = ratio_ci(parent_rate, candidate_rate)
+        metrics = {
+            "suite_id": f"rho-ec-{cases[0]['kind']}",
+            "metric": "group operations per walk step (95% CI)",
+            "correct": 0, "total": len(case_rows), "all_correct": False,
+            "parent": {"mean_ops_per_step": sum(parent_rate) / len(parent_rate)},
+            "candidate": {"mean_ops_per_step": sum(candidate_rate) / len(candidate_rate)},
+            "ops_ratio": stats["ratio"],
+            "ops_ratio_ci95": [stats["ci_low"], stats["ci_high"]],
+            "welch_df": stats["welch_df"],
+            "cases": case_rows,
+        }
+        return metrics, candidate_run
     p_ops = [float(c["ops"]) for c in parent_run["cases"]]
     c_ops = [float(c["ops"]) for c in candidate_run["cases"]]
     stats = ratio_ci(p_ops, c_ops)

@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS rho_experiments (
     author_id INTEGER NOT NULL REFERENCES contributors(id),
     author_worker_id TEXT REFERENCES workers(id),
     verifier_worker_id TEXT REFERENCES workers(id),
+    kind TEXT NOT NULL DEFAULT 'safe-prime',  -- 'safe-prime' or a curve key from dlog_rho.curves
     description TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL,
@@ -77,6 +78,12 @@ CREATE TABLE IF NOT EXISTS rho_campaign (
     champion_id INTEGER NOT NULL REFERENCES rho_experiments(id),
     min_ratio REAL NOT NULL,
     created_at TEXT NOT NULL
+);
+
+-- one champion lineage per registered curve (the safe-prime campaign keeps rho_campaign)
+CREATE TABLE IF NOT EXISTS rho_curve_campaign (
+    kind TEXT PRIMARY KEY,
+    champion_id INTEGER NOT NULL REFERENCES rho_experiments(id)
 );
 
 CREATE TABLE IF NOT EXISTS rho_jobs (
@@ -175,8 +182,12 @@ class TrackService:
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(rho_tasks)")}
             if "kind" not in columns:  # databases created before the secp256k1 track
                 connection.execute("ALTER TABLE rho_tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'safe-prime'")
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(rho_experiments)")}
+            if "kind" not in columns:
+                connection.execute("ALTER TABLE rho_experiments ADD COLUMN kind TEXT NOT NULL DEFAULT 'safe-prime'")
         with self.db.transaction() as connection:
             self._seed(connection)
+            self._seed_curve_campaigns(connection)
 
     # ------------------------------------------------------------------ setup
     def _seed(self, connection: Any) -> None:
@@ -192,6 +203,24 @@ class TrackService:
         ).lastrowid
         connection.execute("INSERT INTO rho_campaign(id, champion_id, min_ratio, created_at) VALUES (1, ?, ?, ?)",
                            (experiment, self.min_ratio, now))
+
+    def _seed_curve_campaigns(self, connection: Any) -> None:
+        """One baseline champion per registered curve (idempotent, also for existing databases)."""
+        from dlog_rho.curves import CURVES
+
+        coordinator = connection.execute("SELECT id FROM contributors WHERE handle = 'coordinator'").fetchone()["id"]
+        source = files("dlog_rho.solvers").joinpath("ec_baseline.py").read_text()
+        now = self.now()
+        for key, curve in CURVES.items():
+            if connection.execute("SELECT 1 FROM rho_curve_campaign WHERE kind = ?", (key,)).fetchone():
+                continue
+            experiment = connection.execute(
+                """INSERT INTO rho_experiments(author_id, kind, description, source, status, created_at, decided_at)
+                VALUES (?, ?, ?, ?, 'baseline', ?, ?)""",
+                (coordinator, key, f"EC r-adding walk baseline (r = 20, theta = 2^-8) on {curve.display}",
+                 source, now, now),
+            ).lastrowid
+            connection.execute("INSERT INTO rho_curve_campaign(kind, champion_id) VALUES (?, ?)", (key, experiment))
 
     # ============================================================ conjectures
     def conjecture_job(self) -> dict[str, Any]:
@@ -350,17 +379,29 @@ class TrackService:
                 task = connection.execute("SELECT * FROM rho_tasks WHERE status = 'open' ORDER BY bits, id LIMIT 1").fetchone()
                 if task is not None:
                     return {"job_id": None, "kind": "dp-walk", "payload": {"task": self._task_public(task)}}
+            ec_kinds = sorted(k.split("-", 1)[1] for k in kinds if k.startswith("improve-"))
+            if ec_kinds:
+                from dlog_rho.curves import ALIASES, CURVES
+
+                ec_kinds = sorted({ALIASES.get(k, k) for k in ec_kinds if ALIASES.get(k, k) in CURVES})
+                if not ec_kinds:
+                    return None
+                return self._claim_ec_improve(connection, worker, ec_kinds)
+            if "ec-improve" in kinds:
+                return self._claim_ec_improve(connection, worker, None)
             if "improve" not in kinds:
                 return None
             job = connection.execute(
-                "SELECT * FROM rho_jobs WHERE status = 'pending' AND kind = 'rho-improve' ORDER BY created_at LIMIT 1"
+                """SELECT j.* FROM rho_jobs j JOIN rho_experiments e ON e.id = j.parent_id
+                WHERE j.status = 'pending' AND j.kind = 'rho-improve' AND e.kind = 'safe-prime'
+                ORDER BY j.created_at LIMIT 1"""
             ).fetchone()
             if job is None:
                 champion = connection.execute(
                     "SELECT e.* FROM rho_experiments e JOIN rho_campaign c ON c.champion_id = e.id").fetchone()
                 history = [dict(row) for row in connection.execute(
                     """SELECT id, description, status, ops_ratio, ci_low, ci_high, reason FROM rho_experiments
-                    WHERE status != 'baseline' ORDER BY id DESC LIMIT 12""").fetchall()]
+                    WHERE status != 'baseline' AND kind = 'safe-prime' ORDER BY id DESC LIMIT 12""").fetchall()]
                 payload = {"suite_id": "rho-v1", "parent_experiment_id": champion["id"],
                            "parent_source": champion["source"], "parent_description": champion["description"],
                            "parent_metrics": self.loads(champion["verification_metrics_json"]).get("candidate"),
@@ -374,7 +415,49 @@ class TrackService:
                 job = connection.execute("SELECT * FROM rho_jobs WHERE id = ?", (job_id,)).fetchone()
             return self._lease(connection, job, worker)
 
-    def rho_brief(self) -> str:
+    def _claim_ec_improve(self, connection: Any, worker: dict[str, Any], kinds: list[str] | None) -> dict[str, Any] | None:
+        """An improvement job against a per-curve champion (fewest experiments first)."""
+        where = "" if kinds is None else f"AND c.kind IN ({','.join('?' * len(kinds))})"
+        args: list[Any] = [] if kinds is None else list(kinds)
+        job = connection.execute(
+            f"""SELECT j.* FROM rho_jobs j JOIN rho_experiments e ON e.id = j.parent_id
+            JOIN rho_curve_campaign c ON c.kind = e.kind
+            WHERE j.status = 'pending' AND j.kind = 'rho-improve' {where}
+            ORDER BY j.created_at LIMIT 1""", args).fetchone()
+        if job is not None:
+            return self._lease(connection, job, worker)
+        row = connection.execute(
+            f"""SELECT c.kind, c.champion_id, COUNT(e.id) AS n FROM rho_curve_campaign c
+            LEFT JOIN rho_experiments e ON e.kind = c.kind
+            {"WHERE c.kind IN (" + ",".join("?" * len(kinds)) + ")" if kinds else ""}
+            GROUP BY c.kind ORDER BY n, c.kind LIMIT 1""", args).fetchone()
+        if row is None:
+            return None
+        from dlog_rho.curves import get_curve
+
+        curve = get_curve(row["kind"])
+        champion = connection.execute("SELECT * FROM rho_experiments WHERE id = ?", (row["champion_id"],)).fetchone()
+        history = [dict(r) for r in connection.execute(
+            """SELECT id, description, status, ops_ratio, ci_low, ci_high, reason FROM rho_experiments
+            WHERE status != 'baseline' AND kind = ? ORDER BY id DESC LIMIT 12""", (curve.key,)).fetchall()]
+        payload = {"suite_id": f"rho-ec-{curve.key}", "curve": curve.key,
+                   "parent_experiment_id": champion["id"], "parent_source": champion["source"],
+                   "parent_description": champion["description"],
+                   "parent_metrics": self.loads(champion["verification_metrics_json"]).get("candidate"),
+                   "public_cases": curve.make_cases(f"ec-public-{curve.key}", targets=6),
+                   "research_brief": self.rho_brief(curve.key), "history": history,
+                   "min_ratio": self.min_ratio}
+        job_id = str(uuid.uuid4())
+        connection.execute(
+            """INSERT INTO rho_jobs(id, kind, status, parent_id, payload_json, created_at)
+            VALUES (?, 'rho-improve', 'pending', ?, ?, ?)""",
+            (job_id, champion["id"], self.dumps(payload), self.now()))
+        job = connection.execute("SELECT * FROM rho_jobs WHERE id = ?", (job_id,)).fetchone()
+        return self._lease(connection, job, worker)
+
+    def rho_brief(self, kind: str = "safe-prime") -> str:
+        if kind != "safe-prime":
+            return files("dlog_rho").joinpath("brief_ec.md").read_text()
         return files("dlog_rho").joinpath("brief.md").read_text()
 
     def _expire(self, connection: Any) -> None:
@@ -415,21 +498,31 @@ class TrackService:
                 status = "pending" if result.outcome == "completed" and source.strip() else (
                     "invalid" if source.strip() else "crashed")
                 reason = "awaiting independent verification" if status == "pending" else (result.error or "failed")
+                parent = connection.execute("SELECT kind, source FROM rho_experiments WHERE id = ?",
+                                            (job["parent_id"],)).fetchone()
+                kind = parent["kind"] if parent else "safe-prime"
                 experiment_id = connection.execute(
-                    """INSERT INTO rho_experiments(parent_id, author_id, author_worker_id, description, source, status,
-                        model, public_metrics_json, reason, created_at, decided_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (job["parent_id"], worker["contributor_id"], worker["id"], result.description or "Untitled",
+                    """INSERT INTO rho_experiments(parent_id, author_id, author_worker_id, kind, description, source,
+                        status, model, public_metrics_json, reason, created_at, decided_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (job["parent_id"], worker["contributor_id"], worker["id"], kind, result.description or "Untitled",
                      source, status, str(result.metrics.get("model", ""))[:160], self.dumps(result.metrics), reason,
                      now, None if status == "pending" else now)).lastrowid
                 if status == "pending":
                     payload = self.loads(job["payload_json"])
+                    if kind == "safe-prime":
+                        cases = hidden_cases()
+                    else:
+                        from dlog_rho.curves import get_curve
+
+                        cases = get_curve(kind).make_cases(f"ec-hidden-{kind}-{uuid.uuid4().hex[:8]}", targets=8)
                     connection.execute(
                         """INSERT INTO rho_jobs(id, kind, status, experiment_id, parent_id, payload_json, created_at)
                         VALUES (?, 'rho-verify', 'pending', ?, ?, ?, ?)""",
                         (str(uuid.uuid4()), experiment_id, job["parent_id"], self.dumps({
-                            "suite_id": "rho-v1", "parent_source": payload["parent_source"],
-                            "candidate_source": source, "hidden_cases": hidden_cases(), "min_ratio": self.min_ratio}),
+                            "suite_id": payload.get("suite_id", "rho-v1"), "curve": kind,
+                            "parent_source": payload["parent_source"],
+                            "candidate_source": source, "hidden_cases": cases, "min_ratio": self.min_ratio}),
                          now))
                 response = {"experiment_id": experiment_id, "status": status}
             else:
@@ -448,39 +541,72 @@ class TrackService:
         if experiment["author_worker_id"] == worker["id"]:
             raise PermissionError("the author worker cannot verify its own experiment")
         payload = self.loads(job["payload_json"])
+        is_ec = experiment["kind"] != "safe-prime"
         status, reason, ratio, low, high = "rejected", result.error or "independent verification failed", None, None, None
         if result.outcome == "completed":
             cases = result.metrics.get("cases")
             expected = [case["id"] for case in payload["hidden_cases"]]
             if not isinstance(cases, list) or [c.get("id") for c in cases] != expected:
                 raise ValueError(f"verification must report all {len(expected)} hidden cases in order")
-            parent_ops = [float(c["parent_ops"]) for c in cases]
-            candidate_ops = [float(c["candidate_ops"]) for c in cases]
-            if min(parent_ops + candidate_ops) <= 0 or not all(map(math.isfinite, parent_ops + candidate_ops)):
-                raise ValueError("operation counts must be positive")
-            correct = sum(1 for c in cases if c.get("correct") is True)
-            stats = ratio_ci(parent_ops, candidate_ops)
-            ratio, low, high = stats["ratio"], stats["ci_low"], stats["ci_high"]
-            champion = connection.execute("SELECT champion_id FROM rho_campaign WHERE id = 1").fetchone()["champion_id"]
-            if correct != len(cases):
-                reason = f"hidden verification passed {correct}/{len(cases)} cases"
-            elif champion != experiment["parent_id"]:
-                status, reason = "superseded", "the rho champion changed while this candidate awaited verification"
-            elif experiment["source"] == payload["parent_source"]:
-                reason = "candidate source is identical to its parent"
-            elif ratio >= self.min_ratio and low > 1.0:
-                status = "accepted"
-                reason = f"mean group operations {ratio:.3f}x fewer than parent (95% CI {low:.3f}-{high:.3f})"
+            if is_ec:
+                # curve acceptance: ops per walked step (correctness is never attainable);
+                # telemetry sanity: 0 < steps <= ops (a step is at least one oracle op), dps <= steps
+                parent_rate, candidate_rate = [], []
+                for c in cases:
+                    for side in ("parent", "candidate"):
+                        ops, steps, dps = float(c[f"{side}_ops"]), float(c[f"{side}_steps"]), float(c[f"{side}_dps"])
+                        if not (0 < steps <= ops) or not (0 <= dps <= steps):
+                            raise ValueError(f"invalid walk telemetry for case {c['id']} ({side}): "
+                                             "need 0 < steps <= ops and dps <= steps")
+                    parent_rate.append(float(c["parent_ops"]) / float(c["parent_steps"]))
+                    candidate_rate.append(float(c["candidate_ops"]) / float(c["candidate_steps"]))
+                stats = ratio_ci(parent_rate, candidate_rate)
+                ratio, low, high = stats["ratio"], stats["ci_low"], stats["ci_high"]
+                champion = connection.execute("SELECT champion_id FROM rho_curve_campaign WHERE kind = ?",
+                                              (experiment["kind"],)).fetchone()["champion_id"]
+                if champion != experiment["parent_id"]:
+                    status, reason = "superseded", "the curve champion changed while this candidate awaited verification"
+                elif experiment["source"] == payload["parent_source"]:
+                    reason = "candidate source is identical to its parent"
+                elif ratio >= self.min_ratio and low > 1.0:
+                    status = "accepted"
+                    reason = (f"ops per walk step {ratio:.3f}x fewer than parent "
+                              f"(95% CI {low:.3f}-{high:.3f}) on {experiment['kind']}")
+                else:
+                    reason = (f"ops-per-step ratio {ratio:.3f} (95% CI {low:.3f}-{high:.3f}) does not meet "
+                              f">= {self.min_ratio:.2f} with CI above 1")
             else:
-                reason = (f"ops ratio {ratio:.3f} (95% CI {low:.3f}-{high:.3f}) does not meet "
-                          f">= {self.min_ratio:.2f} with CI above 1")
+                parent_ops = [float(c["parent_ops"]) for c in cases]
+                candidate_ops = [float(c["candidate_ops"]) for c in cases]
+                if min(parent_ops + candidate_ops) <= 0 or not all(map(math.isfinite, parent_ops + candidate_ops)):
+                    raise ValueError("operation counts must be positive")
+                correct = sum(1 for c in cases if c.get("correct") is True)
+                stats = ratio_ci(parent_ops, candidate_ops)
+                ratio, low, high = stats["ratio"], stats["ci_low"], stats["ci_high"]
+                champion = connection.execute("SELECT champion_id FROM rho_campaign WHERE id = 1").fetchone()["champion_id"]
+                if correct != len(cases):
+                    reason = f"hidden verification passed {correct}/{len(cases)} cases"
+                elif champion != experiment["parent_id"]:
+                    status, reason = "superseded", "the rho champion changed while this candidate awaited verification"
+                elif experiment["source"] == payload["parent_source"]:
+                    reason = "candidate source is identical to its parent"
+                elif ratio >= self.min_ratio and low > 1.0:
+                    status = "accepted"
+                    reason = f"mean group operations {ratio:.3f}x fewer than parent (95% CI {low:.3f}-{high:.3f})"
+                else:
+                    reason = (f"ops ratio {ratio:.3f} (95% CI {low:.3f}-{high:.3f}) does not meet "
+                              f">= {self.min_ratio:.2f} with CI above 1")
         connection.execute(
             """UPDATE rho_experiments SET status = ?, verifier_worker_id = ?, verification_metrics_json = ?,
             ops_ratio = ?, ci_low = ?, ci_high = ?, reason = ?, decided_at = ? WHERE id = ?""",
             (status, worker["id"], self.dumps(_trim(result.metrics)), ratio, low, high, reason, self.now(),
              experiment["id"]))
         if status == "accepted":
-            connection.execute("UPDATE rho_campaign SET champion_id = ? WHERE id = 1", (experiment["id"],))
+            if is_ec:
+                connection.execute("UPDATE rho_curve_campaign SET champion_id = ? WHERE kind = ?",
+                                   (experiment["id"], experiment["kind"]))
+            else:
+                connection.execute("UPDATE rho_campaign SET champion_id = ? WHERE id = 1", (experiment["id"],))
         return {"experiment_id": experiment["id"], "status": status, "ops_ratio": ratio, "ci95": [low, high]}
 
     # --------------------------------------------------------- DP tasks
@@ -661,9 +787,11 @@ class TrackService:
                 "solved": solution is not None, "solution": None if solution is None else str(solution),
                 "collision": solution is not None}
 
-    def submit_rho_idea(self, worker: dict[str, Any], source: str, description: str, model: str) -> dict[str, Any]:
+    def submit_rho_idea(self, worker: dict[str, Any], source: str, description: str, model: str,
+                        kind: str = "safe-prime") -> dict[str, Any]:
         """A rho solver proposed directly (e.g. by an AI over MCP): statically checked here, then measured
-        against the champion by an independent worker on hidden groups, exactly like worker proposals."""
+        against the champion by an independent worker on hidden cases, exactly like worker proposals.
+        kind selects the campaign: 'safe-prime' or a registered curve key."""
         from dlog_rho.groups import hidden_cases
         from dlog_rho.policy import check_generic_source
 
@@ -674,26 +802,38 @@ class TrackService:
             raise ValueError("source violates the generic-group policy: " + "; ".join(problems[:5]))
         now = self.now()
         with self.db.transaction() as connection:
-            champion = connection.execute(
-                "SELECT e.* FROM rho_experiments e JOIN rho_campaign c ON c.champion_id = e.id").fetchone()
+            if kind == "safe-prime":
+                champion = connection.execute(
+                    "SELECT e.* FROM rho_experiments e JOIN rho_campaign c ON c.champion_id = e.id").fetchone()
+                cases = hidden_cases()
+            else:
+                from dlog_rho.curves import get_curve
+
+                curve = get_curve(kind)
+                kind = curve.key
+                champion = connection.execute(
+                    """SELECT e.* FROM rho_experiments e JOIN rho_curve_campaign c ON c.champion_id = e.id
+                    WHERE c.kind = ?""", (kind,)).fetchone()
+                cases = curve.make_cases(f"ec-hidden-{kind}-{uuid.uuid4().hex[:8]}", targets=8)
             pending = connection.execute(
                 "SELECT COUNT(*) FROM rho_experiments WHERE author_id = ? AND status = 'pending'",
                 (worker["contributor_id"],)).fetchone()[0]
             if pending >= 3:
                 raise PermissionError("you already have 3 ideas waiting for verification; wait for their verdicts")
             experiment_id = connection.execute(
-                """INSERT INTO rho_experiments(parent_id, author_id, author_worker_id, description, source, status,
-                    model, public_metrics_json, reason, created_at)
-                VALUES (?, ?, ?, ?, ?, 'pending', ?, '{}', 'awaiting independent verification', ?)""",
-                (champion["id"], worker["contributor_id"], worker["id"], (description or "Untitled")[:500], source,
-                 model[:160], now)).lastrowid
+                """INSERT INTO rho_experiments(parent_id, author_id, author_worker_id, kind, description, source,
+                    status, model, public_metrics_json, reason, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, '{}', 'awaiting independent verification', ?)""",
+                (champion["id"], worker["contributor_id"], worker["id"], kind, (description or "Untitled")[:500],
+                 source, model[:160], now)).lastrowid
             connection.execute(
                 """INSERT INTO rho_jobs(id, kind, status, experiment_id, parent_id, payload_json, created_at)
                 VALUES (?, 'rho-verify', 'pending', ?, ?, ?, ?)""",
                 (str(uuid.uuid4()), experiment_id, champion["id"], self.dumps({
-                    "suite_id": "rho-v1", "parent_source": champion["source"], "candidate_source": source,
-                    "hidden_cases": hidden_cases(), "min_ratio": self.min_ratio}), now))
-        return {"experiment_id": experiment_id, "status": "pending", "parent_id": champion["id"]}
+                    "suite_id": "rho-v1" if kind == "safe-prime" else f"rho-ec-{kind}", "curve": kind,
+                    "parent_source": champion["source"], "candidate_source": source,
+                    "hidden_cases": cases, "min_ratio": self.min_ratio}), now))
+        return {"experiment_id": experiment_id, "status": "pending", "parent_id": champion["id"], "kind": kind}
 
     def _setting(self, name: str, default: Any) -> Any:
         admin = getattr(self.parent, "admin", None)
@@ -818,9 +958,13 @@ class TrackService:
     def rho_summary(self) -> dict[str, Any]:
         with self.db.read() as connection:
             campaign = connection.execute("SELECT * FROM rho_campaign WHERE id = 1").fetchone()
+            curve_campaigns = [dict(row) for row in connection.execute(
+                """SELECT c.kind, c.champion_id, e.description, e.ops_ratio, e.ci_low, e.ci_high
+                FROM rho_curve_campaign c JOIN rho_experiments e ON e.id = c.champion_id ORDER BY c.kind""")]
             rows = connection.execute(
-                """SELECT e.id, e.parent_id, e.description, e.status, e.model, e.ops_ratio, e.ci_low, e.ci_high,
-                    e.reason, e.created_at, e.decided_at, e.public_metrics_json, e.verification_metrics_json, c.handle
+                """SELECT e.id, e.parent_id, e.kind, e.description, e.status, e.model, e.ops_ratio, e.ci_low,
+                    e.ci_high, e.reason, e.created_at, e.decided_at, e.public_metrics_json,
+                    e.verification_metrics_json, c.handle
                 FROM rho_experiments e JOIN contributors c ON c.id = e.author_id ORDER BY e.id DESC LIMIT 100"""
             ).fetchall()
         experiments = []
@@ -829,12 +973,15 @@ class TrackService:
             item["contributor"] = item.pop("handle")
             public = self.loads(item.pop("public_metrics_json"))
             verification = self.loads(item.pop("verification_metrics_json"))
-            item["public"] = {k: public.get(k) for k in ("ops_ratio", "ops_ratio_ci95", "candidate", "parent")} if public else {}
-            item["verification"] = {k: verification.get(k) for k in ("ops_ratio", "ops_ratio_ci95", "candidate", "parent",
-                                                                      "correct", "total")} if verification else {}
+            item["public"] = {k: public.get(k) for k in ("suite_id", "metric", "ops_ratio", "ops_ratio_ci95",
+                                                         "candidate", "parent")} if public else {}
+            item["verification"] = {k: verification.get(k) for k in ("suite_id", "metric", "ops_ratio",
+                                                                     "ops_ratio_ci95", "candidate", "parent",
+                                                                     "correct", "total")} if verification else {}
             experiments.append(item)
         return {"suite_id": "rho-v1", "metric": "mean group operations to solve (95% CI)",
                 "champion_id": campaign["champion_id"], "min_ratio": campaign["min_ratio"],
+                "curve_campaigns": curve_campaigns,
                 "experiments": experiments, "tasks": self.dashboard_tasks()}
 
     def get_rho_experiment(self, experiment_id: int) -> dict[str, Any]:

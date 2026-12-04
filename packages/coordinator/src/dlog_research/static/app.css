@@ -741,3 +741,6 @@ a.task:hover { background: var(--surface-2); }
 .checks li { margin: 4px 0; }
 .math-block { overflow-x: auto; padding: 6px 0 2px; font-size: 1.06em; }
 .math-block .katex-display { margin: 0.4em 0; }
+.champions-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin: 10px 0; }
+.champion.mini { display: block; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); text-decoration: none; color: inherit; }
+.champion.mini h2 { font-size: 13px; margin: 2px 0 6px; }
