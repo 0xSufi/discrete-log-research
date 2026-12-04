@@ -399,8 +399,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (slot < RING_MAX) {
           let eb = 2u + slot * ${ENTRY}u;
           for (var k = 0u; k < L; k++) {
-            ring[eb + k] = x[w][k]; ring[eb + L + k] = y[w][k];
-            ring[eb + 2u * L + k] = a[w][k]; ring[eb + 3u * L + k] = b[w][k];
+            atomicStore(&ring[eb + k], x[w][k]); atomicStore(&ring[eb + L + k], y[w][k]);
+            atomicStore(&ring[eb + 2u * L + k], a[w][k]); atomicStore(&ring[eb + 3u * L + k], b[w][k]);
           }
         }
         g[w] = g[w] + total;
