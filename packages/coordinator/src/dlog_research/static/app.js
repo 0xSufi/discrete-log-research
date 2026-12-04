@@ -1283,7 +1283,7 @@
       // curve tasks use the curve CPU walker unless WebGPU is available; runBatch falls back
       // to the curve CPU worker if GPU setup or the GPU shader fails. Safe-prime keeps its engine.
       const file = isEc(task)
-        ? (walker.engine === "webgpu" ? "/static/dp-ec-gpu-worker.js" : "/static/dp-ec-worker.js")
+        ? (walker.engine === "webgpu" ? "/static/dp-ec-gpu-worker-v2.js" : "/static/dp-ec-worker.js")
         : (walker.engine === "webgpu" ? "/static/dp-gpu-worker.js" : "/static/dp-worker.js");
       if (walker.worker && walker.workerFile !== file) { walker.worker.terminate(); walker.worker = null; }
       if (!walker.worker) { walker.worker = new Worker(asset(file)); walker.workerFile = file; }
