@@ -216,7 +216,79 @@ function quantity(spec, n, fb) {
   return QUANTITIES[spec.quantity](F, factorBase(F, fb, n), Number(spec.B ?? 1));
 }
 
+// ---- F_p (prime field), curve y^2 = x^3 + x + 1 ----------------------------------------------
+// Mirrors dlog_discovery/primefield.py exactly; p < 2^17 and every product is reduced mod p,
+// so plain Number arithmetic stays exact (< 2^53).
+function powModP(base, e, p) { let r = 1; base %= p; while (e > 0) { if (e & 1) r = r * base % p; base = base * base % p; e = Math.floor(e / 2); } return r; }
+function smallestPrimeAtLeast(n) {
+  const isPrime = (m) => { if (m % 2 === 0) return m === 2; for (let r = 3; r * r <= m; r += 2) if (m % r === 0) return false; return true; };
+  let p = 1 << n;
+  while (!isPrime(p)) p += 1;
+  return p;
+}
+function sqrtModP(v, p) {
+  v %= p;
+  if (v === 0) return 0;
+  if (powModP(v, (p - 1) / 2, p) !== 1) return null;
+  if (p % 4 === 3) return powModP(v, (p + 1) / 4, p);
+  let q = p - 1, s = 0;
+  while (q % 2 === 0) { q /= 2; s += 1; }
+  let z = 2;
+  while (powModP(z, (p - 1) / 2, p) !== p - 1) z += 1;
+  let c = powModP(z, q, p), r = powModP(v, (q + 1) / 2, p), t = powModP(v, q, p), m = s;
+  while (t !== 1) {
+    let i = 1, t2 = t * t % p;
+    while (t2 !== 1) { t2 = t2 * t2 % p; i += 1; }
+    const b = powModP(c, 1 << (m - i - 1), p);
+    r = r * b % p; t = t * b % p * b % p; c = b * b % p; m = i;
+  }
+  return r;
+}
+function liftableP(x, p) { const rhs = (x * x * x + x + 1) % p; return rhs === 0 || powModP(rhs, (p - 1) / 2, p) === 1; }
+function fpQuantity(spec, n, fb) {
+  const k = dimension(fb, n);
+  if (spec.quantity === "fb_size") return (1 << k) - 1;
+  if (spec.quantity !== "decomp2_count") throw new Error(`${spec.quantity} has no Fp definition`);
+  const p = smallestPrimeAtLeast(n);
+  const els = [];
+  for (let x = 2; x <= (1 << k); x++) if (liftableP(x, p)) els.push(x);
+  if (els.length * (els.length + 1) / 2 > (1 << 22)) throw new Error(`interval too large to check exhaustively at n=${n}`);
+  const targets = new Set();
+  for (let i = 0; i < els.length; i++) {
+    for (let j = i; j < els.length; j++) {
+      const x1 = els[i], x2 = els[j];
+      const A = (x1 - x2) % p * ((x1 - x2) % p) % p;
+      const Bc = (p - (2 * (((x1 + x2) * ((x1 * x2 + 1) % p) % p + 2)) % p)) % p;
+      const m = ((x1 * x2 - 1) % p + p) % p;
+      const C = ((m * m - 4 * ((x1 + x2) % p)) % p + p) % p;
+      const add = (x3) => { if (liftableP(x3, p)) targets.add(x3); };
+      if (A === 0) {
+        if (Bc !== 0) add(((p - C) * powModP(Bc, p - 2, p)) % p);
+        continue;
+      }
+      const disc = ((Bc * Bc - 4 * ((A * C) % p)) % p + p) % p;
+      const root = sqrtModP(disc, p);
+      if (root === null) continue;
+      const inv2a = powModP((2 * A) % p, p - 2, p);
+      add(((p - Bc + root) % p) * inv2a % p);
+      add(((p - Bc - root + p) % p) * inv2a % p);
+    }
+  }
+  return targets.size;
+}
+
 function recheck(spec, cx) {
+  if (spec.field === "Fp") {
+    if (!RELATIONS[spec.relation]) return { ok: false, reason: `unknown relation ${spec.relation}` };
+    const n = Number(cx.n);
+    const [lo, hi] = spec.n_range || [8, 16];
+    if (!(n >= lo && n <= hi)) return { ok: false, reason: `n=${n} is outside the conjecture's range` };
+    const lhs = fpQuantity(spec, n, cx.factor_base);
+    const rhs = cx.rhs_factor_base ? fpQuantity(spec, n, cx.rhs_factor_base)
+      : Number(evalExpr(spec.rhs.expr, { n, k: dimension(cx.factor_base, n) }));
+    const refuted = !RELATIONS[spec.relation](lhs, rhs);
+    return { ok: true, lhs, rhs, refuted, agrees: lhs === Number(cx.lhs) && rhs === Number(cx.rhs) };
+  }
   if (!(spec.quantity in QUANTITIES)) return { ok: false, unsupported: true, reason: `${spec.quantity} is not re-checked in the browser` };
   if (!RELATIONS[spec.relation]) return { ok: false, reason: `unknown relation ${spec.relation}` };
   const n = Number(cx.n);
@@ -238,4 +310,4 @@ if (typeof self !== "undefined" && typeof self.postMessage === "function" && typ
     self.postMessage({ id, ...result, ms: Math.round(performance.now() - started) });
   };
 }
-if (typeof module !== "undefined") module.exports = { makeField, pythonRandom, evalExpr, factorBase, quantity, recheck };
+if (typeof module !== "undefined") module.exports = { makeField, pythonRandom, evalExpr, factorBase, quantity, fpQuantity, recheck };

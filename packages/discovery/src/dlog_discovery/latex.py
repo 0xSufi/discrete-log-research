@@ -92,6 +92,8 @@ def _factor_base(fb: dict, name: str) -> tuple[str, str | None]:
     if kind == "power_image":
         e = int(fb.get("exponent", 3))
         return name, rf"{name} = \{{v^{{{e}}} : v \in \mathrm{{span}}\{{1, \alpha, \dots, \alpha^{{{k} - 1}}\}} \}}"
+    if kind == "interval":
+        return name, rf"{name} = \{{2, \dots, 2^{{{k}}}\}} \subset \mathbb{{F}}_p"
     raise ValueError(f"unknown factor-base kind {kind!r}")
 
 
@@ -115,7 +117,9 @@ def spec_to_latex(spec: dict) -> str | None:
         definitions = [d for d in definitions if d]
         if definitions:
             body += r",\qquad " + r",\qquad ".join(definitions)
-        if spec.get("B", 1) != 1:
+        if spec.get("field", "F2n") == "Fp":
+            body += r",\qquad p = \text{least prime} \ge 2^n,\; y^2 = x^3 + x + 1"
+        elif spec.get("B", 1) != 1:
             body += rf",\qquad B = {spec['B']}"
         return body
     except (KeyError, TypeError, ValueError, SyntaxError):

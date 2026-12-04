@@ -31,11 +31,21 @@ FORBIDDEN = re.compile(r"\b(sorry|admit|axiom|native_decide_unsafe|implemented_b
 
 
 def lean_supported(conj: dict) -> bool:
+    if conj.get("field", "F2n") == "Fp":
+        return conj["quantity"] in FP_LEAN_MAX_N
     return conj["quantity"] in LEAN_QUANTITY
 
 
+# Lean-evaluable instance caps for the prime-field quantities (n ≤ 12 keeps `decide` feasible)
+FP_LEAN_MAX_N = {"fb_size": 16, "decomp2_count": 12}
+FP_LEAN_QUANTITY = {"fb_size": "fpFbSizeK", "decomp2_count": "fpDecomp2Count"}
+
+
 def lean_instances(conj: dict) -> list[tuple[int, dict, dict | None]]:
-    limit = LEAN_MAX_N[conj["quantity"]]
+    if conj.get("field", "F2n") == "Fp":
+        limit = FP_LEAN_MAX_N[conj["quantity"]]
+    else:
+        limit = LEAN_MAX_N[conj["quantity"]]
     return [inst for inst in instances(conj) if inst[0] <= limit]
 
 
@@ -46,8 +56,10 @@ def statement(conj: dict) -> str | None:
     insts = lean_instances(conj)
     if not insts:
         return None
-    fn = LEAN_QUANTITY[conj["quantity"]]
     rel = LEAN_REL[conj["relation"]]
+    if conj.get("field", "F2n") == "Fp":
+        return _statement_fp(conj, insts, rel)
+    fn = LEAN_QUANTITY[conj["quantity"]]
     parts = []
     for n, fb, rhs_fb in insts:
         f = MODULI[n]
@@ -56,6 +68,28 @@ def statement(conj: dict) -> str | None:
             rhs = lean_int_expr(conj["rhs"]["expr"], {"n": n, "k": resolve_k(fb, n)})
         else:
             rhs = f"(({fn} {n} {f} {conj['B']} {lean_fb(rhs_fb, n)} : ℕ) : ℤ)"
+        parts.append(f"{lhs} {rel} {rhs}")
+    return " ∧\n    ".join(parts)
+
+
+def _statement_fp(conj: dict, insts: list, rel: str) -> str:
+    """Instances against the core-only Semaev.FiniteP definitions (p is the least prime >= 2^n)."""
+    from .primefield import smallest_prime_at_least
+
+    quantity = conj["quantity"]
+    parts = []
+    for n, fb, rhs_fb in insts:
+        k = resolve_k(fb, n)
+        if quantity == "fb_size":
+            lhs = f"((fpFbSize {k} : Nat) : Int)"
+        else:
+            lhs = f"((fpDecomp2Count {smallest_prime_at_least(n)} (intervalFB {k}) : Nat) : Int)"
+        if rhs_fb is None:
+            rhs = lean_int_expr(conj["rhs"]["expr"], {"n": n, "k": k}, int_notation="Int")
+        elif quantity == "fb_size":
+            rhs = f"((fpFbSize {resolve_k(rhs_fb, n)} : Nat) : Int)"
+        else:
+            rhs = f"((fpDecomp2Count {smallest_prime_at_least(n)} (intervalFB {resolve_k(rhs_fb, n)}) : Nat) : Int)"
         parts.append(f"{lhs} {rel} {rhs}")
     return " ∧\n    ".join(parts)
 
@@ -71,10 +105,16 @@ def render(conj: dict, proof: str) -> str:
     insts = lean_instances(conj)
     covered = sorted({n for n, _, _ in insts})
     comment = (conj["title"] + "\n\n" + conj["statement"]).replace("-/", "- /")
+    if conj.get("field", "F2n") == "Fp":
+        header = "import Semaev.FiniteP\n\nopen Semaev.FiniteP\n\n"
+        setting = f"F_p with p the least prime >= 2^n, curve y^2 = x^3 + x + 1"
+    else:
+        header = "import Semaev.Finite\n\nopen Semaev.Finite\n\n"
+        setting = f"B = {conj['B']}"
     return (
-        "import Semaev.Finite\n\nopen Semaev.Finite\n\n"
+        header +
         f"/-- {comment}\n\nMachine statement: instances n ∈ {covered} of the conjecture's range "
-        f"[{lo}, {hi}] (B = {conj['B']}). -/\n"
+        f"[{lo}, {hi}] ({setting}). -/\n"
         f"theorem {name} :\n    {statement(conj)} := by\n  {proof.strip()}\n\n"
         f"#print axioms {name}\n"
     )

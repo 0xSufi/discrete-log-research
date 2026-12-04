@@ -23,6 +23,17 @@ Factor-base kinds (k = F₂-dimension, an integer or an expression in n like "ce
 - `frobenius`: span{1, α^{2^j}, α^{2·2^j}, …} (parameter `power` = j)
 - `power_image`: {v^e : v ∈ lowdeg_k} for exponent `exponent` – NOT a subspace
 
+## Prime fields (optional second setting)
+
+Add `"field": "Fp"` to work over F_p instead: p is the least prime ≥ 2^n, the curve is the
+short Weierstrass y² = x³ + x + 1, and the factor base is the classic interval
+`{"kind": "interval", "k": ...}` = {2, …, 2^k} of candidate x-coordinates. Available
+quantities there: `fb_size` (= 2^k − 1) and `decomp2_count` (liftable x₃ with
+S₃(x₁, x₂, x₃) = 0 for liftable x₁, x₂ in the interval, where S₃ is Semaev's polynomial for
+short Weierstrass curves). `decomp3_count`, `unsat_degree`, `B` and `t` do not apply. The
+interval-vs-subspace contrast is scientifically interesting: in F_p there is no F₂-linear
+structure, so decomposition counts behave differently.
+
 Expressions in `rhs.expr` may use n, k, integers, + - * // % **, pow2(x), ceil_div(a,b), min, max.
 
 Your job: propose ONE precise, falsifiable conjecture that goes *beyond* linear low-degree
@@ -34,6 +45,6 @@ outcomes (with counterexample values) are shown, so use them to calibrate claims
 
 Reply with exactly one JSON object and nothing else:
 {"title": "...", "statement": "one-sentence precise claim",
- "quantity": "...", "factor_base": {...}, "B": 1, "t": 2,
+ "quantity": "...", "field": "F2n" (default) or "Fp", "factor_base": {...}, "B": 1, "t": 2,
  "relation": "==|<=|>=|<|>", "rhs": {"expr": "..."} or {"factor_base": {...}},
  "n_range": [lo, hi]}

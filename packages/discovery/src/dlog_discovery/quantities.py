@@ -292,8 +292,10 @@ def eval_int_expr(text: str, env: dict[str, int]) -> int:
     return value
 
 
-def lean_int_expr(text: str, env: dict[str, int]) -> str:
-    """Translate an integer expression to a Lean `Int` term with variables substituted."""
+def lean_int_expr(text: str, env: dict[str, int], int_notation: str = "ℤ") -> str:
+    """Translate an integer expression to a Lean `Int` term with variables substituted.
+
+    int_notation is "ℤ" for files importing Mathlib and "Int" for core-only files."""
     text = text.replace("ceil(n/2)", "ceil_div(n, 2)").replace("ceil(n/3)", "ceil_div(n, 3)")
     tree = _ast.parse(text, mode="eval")
     _check_expr(tree, set(env))
@@ -302,9 +304,9 @@ def lean_int_expr(text: str, env: dict[str, int]) -> str:
         if isinstance(node, _ast.Expression):
             return go(node.body)
         if isinstance(node, _ast.Constant):
-            return f"({node.value} : ℤ)"
+            return f"({node.value} : {int_notation})"
         if isinstance(node, _ast.Name):
-            return f"({env[node.id]} : ℤ)"
+            return f"({env[node.id]} : {int_notation})"
         if isinstance(node, _ast.BinOp):
             op = {_ast.Add: "+", _ast.Sub: "-", _ast.Mult: "*", _ast.FloorDiv: "/", _ast.Mod: "%"}.get(type(node.op))
             if isinstance(node.op, _ast.Pow):
@@ -314,7 +316,7 @@ def lean_int_expr(text: str, env: dict[str, int]) -> str:
             name = node.func.id
             args = [go(a) for a in node.args]
             if name == "pow2":
-                return f"((2 : ℤ) ^ ({args[0]}).toNat)"
+                return f"((2 : {int_notation}) ^ ({args[0]}).toNat)"
             if name == "ceil_div":
                 return f"(-((-{args[0]}) / {args[1]}))"
             return f"({name} {args[0]} {args[1]})"

@@ -39,8 +39,8 @@ def _fb(spec: Any, where: str) -> dict:
     extra = set(spec) - allowed
     if extra:
         raise ConjectureError(f"{where} has unknown keys {sorted(extra)}")
-    if spec.get("kind") not in FB_KINDS:
-        raise ConjectureError(f"{where}.kind must be one of {FB_KINDS}")
+    if spec.get("kind") not in FB_KINDS and spec.get("kind") != "interval":
+        raise ConjectureError(f"{where}.kind must be one of {FB_KINDS} (or 'interval' with field Fp)")
     out = {"kind": spec["kind"], "k": spec.get("k", "ceil(n/2)")}
     for key, low, high in (("shift", 0, 15), ("seed", 0, 10**6), ("power", 0, 15), ("exponent", 1, 64)):
         if key in spec:
@@ -71,6 +71,14 @@ def validate(raw: Any) -> dict:
     quantity = raw.get("quantity")
     if quantity not in QUANTITIES:
         raise ConjectureError(f"quantity must be one of {QUANTITIES}")
+    field_kind = raw.get("field", "F2n")
+    if field_kind not in ("F2n", "Fp"):
+        raise ConjectureError('field must be "F2n" (binary, default) or "Fp" (prime field)')
+    if field_kind == "Fp":
+        from .primefield import FP_QUANTITIES
+
+        if quantity not in FP_QUANTITIES:
+            raise ConjectureError(f"field Fp supports only {sorted(FP_QUANTITIES)}")
     relation = raw.get("relation")
     if relation not in RELATIONS:
         raise ConjectureError(f"relation must be one of {RELATIONS}")
@@ -84,7 +92,14 @@ def validate(raw: Any) -> dict:
     t = raw.get("t", 2)
     if t not in (2, 3):
         raise ConjectureError("t must be 2 or 3")
+    if field_kind == "Fp" and (B != 1 or t != 2):
+        raise ConjectureError("B and t apply to the binary curve only; Fp fixes y^2 = x^3 + x + 1 and t = 2")
     fb = _fb(raw.get("factor_base"), "factor_base")
+    if field_kind == "Fp" and fb["kind"] != "interval":
+        raise ConjectureError('field Fp uses interval factor bases: {"kind": "interval", "k": ...} '
+                              '(V = {2, ..., 2^k} as candidate x-coordinates)')
+    if field_kind == "F2n" and fb["kind"] == "interval":
+        raise ConjectureError('kind "interval" needs "field": "Fp"')
     rhs = raw.get("rhs")
     if not isinstance(rhs, dict) or len(rhs) != 1:
         raise ConjectureError("rhs must be {'expr': ...} or {'factor_base': {...}}")
@@ -99,10 +114,12 @@ def validate(raw: Any) -> dict:
         raise ConjectureError("rhs must contain expr or factor_base")
     if quantity == "unsat_degree" and fb["kind"] == "power_image":
         raise ConjectureError("unsat_degree needs a subspace factor base")
+    if field_kind == "Fp" and "factor_base" in out_rhs and out_rhs["factor_base"]["kind"] != "interval":
+        raise ConjectureError('field Fp uses interval factor bases on both sides')
     title = str(raw.get("title", ""))[:200] or f"{quantity} {relation} rhs"
     statement = str(raw.get("statement", ""))[:2000]
-    conj = {"title": title, "statement": statement, "quantity": quantity, "factor_base": fb, "B": B, "t": t,
-            "relation": relation, "rhs": out_rhs, "n_range": n_range}
+    conj = {"title": title, "statement": statement, "quantity": quantity, "field": field_kind,
+            "factor_base": fb, "B": B, "t": t, "relation": relation, "rhs": out_rhs, "n_range": n_range}
     # make sure every expression evaluates on the whole range
     for n in range(n_range[0], n_range[1] + 1):
         try:

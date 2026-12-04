@@ -29,6 +29,16 @@ def instances(conj: dict) -> list[tuple[int, dict, dict | None]]:
 
 
 def evaluate(conj: dict, n: int, fb: dict, rhs_fb: dict | None) -> tuple[int | None, int]:
+    if conj.get("field", "F2n") == "Fp":
+        from .primefield import FP_QUANTITIES
+
+        q = conj["quantity"]
+        lhs = FP_QUANTITIES[q](n, fb)
+        if rhs_fb is None:
+            rhs = eval_int_expr(conj["rhs"]["expr"], {"n": n, "k": resolve_k(fb, n)})
+        else:
+            rhs = FP_QUANTITIES[q](n, rhs_fb)
+        return lhs, rhs
     q = conj["quantity"]
     if q == "unsat_degree":
         lhs = unsat_degree(n, fb, conj["B"], conj["t"], samples=3, seed=0)["max"]
@@ -44,6 +54,10 @@ def evaluate(conj: dict, n: int, fb: dict, rhs_fb: dict | None) -> tuple[int | N
 
 
 def max_n(conj: dict) -> int:
+    if conj.get("field", "F2n") == "Fp":
+        from .primefield import FP_MAX_N
+
+        return FP_MAX_N[conj["quantity"]]
     if conj["quantity"] == "unsat_degree":
         return 10 if conj["t"] == 2 else 8
     return PY_MAX_N[conj["quantity"]]
@@ -60,7 +74,12 @@ def falsify(conj: dict, budget_seconds: float = 120.0) -> dict:
         if time.monotonic() - started > budget_seconds:
             checked.append({"n": n, "skipped": "time budget"})
             continue
-        lhs, rhs = evaluate(conj, n, fb, rhs_fb)
+        lhs, rhs = None, None
+        try:
+            lhs, rhs = evaluate(conj, n, fb, rhs_fb)
+        except ValueError as error:  # e.g. an Fp interval too large to check exhaustively
+            checked.append({"n": n, "skipped": str(error)[:200]})
+            continue
         record = {"n": n, "factor_base": fb, "lhs": lhs, "rhs": rhs}
         if rhs_fb is not None:
             record["rhs_factor_base"] = rhs_fb
