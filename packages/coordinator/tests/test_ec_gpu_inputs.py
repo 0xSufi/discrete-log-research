@@ -8,7 +8,7 @@ import pytest
 from dlog_rho.curves import CURVES
 from dlog_rho.distributed import ec_step_table
 
-JS = Path(__file__).resolve().parents[1] / "src/dlog_research/static/dp-ec-gpu-worker.js"
+JS = Path(__file__).resolve().parents[1] / "src/dlog_research/static/dp-ec-gpu-worker-v2.js"
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 
 
