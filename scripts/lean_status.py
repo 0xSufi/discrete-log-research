@@ -49,7 +49,8 @@ def main() -> None:
                             capture_output=True, text=True, env=env) if build.returncode == 0 and modules else None
     axioms = {m.group(1): [a.strip() for a in m.group(2).split(",")]
               for m in re.finditer(r"'([^']+)' depends on axioms: \[([^\]]*)\]", run.stdout)}
-    grep = subprocess.run(["grep", "-rln", r"sorry\|admit\|^axiom", "lean/"], cwd=ROOT, capture_output=True, text=True)
+    grep = subprocess.run(["grep", "-rln", "--exclude-dir=.lake", r"sorry\|admit\|^axiom", "lean/"],
+                          cwd=ROOT, capture_output=True, text=True)
     status = {
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "build_ok": build.returncode == 0,
