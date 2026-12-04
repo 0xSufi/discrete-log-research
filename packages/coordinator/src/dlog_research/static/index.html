@@ -349,6 +349,7 @@
         <div class="panel">
           <div class="panel-head"><h2>Lend this device's GPU to a rho task</h2><span class="badge" id="walk-state">idle</span></div>
           <p class="muted small">Your graphics card runs thousands of walks of the shared pseudo-random function at once (WebGPU), and your browser sends every <i>distinguished point</i> they find to the coordinator. When two contributors' walks meet, the coordinator solves the discrete logarithm. Points are verified on the server, so they count only if they are genuine. Keep this tab open; you can switch tabs inside this page.</p>
+          <label class="small walk-select">Target <select id="walk-target"><option value="">Auto (smallest safe-prime)</option></select></label>
           <div class="walk-task" id="walk-task">No task loaded.</div>
           <dl class="facts-grid walk-stats">
             <div><dt>Engine</dt><dd id="walk-engine">—</dd></div>

@@ -1270,7 +1270,8 @@
     try { await authed("/api/workers/profile", { device: share ? deviceInfo() : {} }); } catch { /* cosmetic */ }
   }
 
-  const walker = { running: false, worker: null, steps: 0, points: 0, walks: {}, engine: "gpu" in navigator ? "webgpu" : "cpu" };
+  const walker = { running: false, worker: null, steps: 0, points: 0, walks: {}, engine: "gpu" in navigator ? "webgpu" : "cpu",
+    target: localStorage.getItem("dlog.walk.target") || "" };
   function setWalkState(text, tone) {
     const node = $("walk-state");
     node.textContent = text;
@@ -1376,12 +1377,36 @@
         ? ` · ${int(task.points_count)} points from everyone so far · walk the curve: each step is a point addition (a full solve is ~2^128 ops — this measures pooled walking)`
         : ` · ${int(task.points_count)} points from everyone so far · find x with g^x = h mod p`));
   }
+  function updateWalkTargets(open) {
+    const select = $("walk-target");
+    const signature = open.map((t) => t.id).join(",");
+    if (select.dataset.signature === signature) { select.value = walker.target || ""; return; }
+    select.dataset.signature = signature;
+    select.replaceChildren(
+      h("option", { value: "" }, "Auto (smallest safe-prime)"),
+      ...open.map((t) => h("option", { value: String(t.id) }, `#${t.id} · ${taskName(t)}`)));
+    select.value = walker.target || "";
+  }
+  $("walk-target").addEventListener("change", (event) => {
+    walker.target = event.target.value;
+    if (walker.target) { localStorage.setItem("dlog.walk.target", walker.target); }
+    else { localStorage.removeItem("dlog.walk.target"); }
+    // Apply the new target on the next batch; never reuse a prefetched batch of another task.
+    if (walker.ahead) { walker.ahead.promise.catch(() => {}); walker.ahead = null; }
+    if (walker.worker) { walker.worker.terminate(); walker.worker = null; walker.workerFile = null; }
+    walker.walks = {};
+  });
   async function walkLoop() {
     while (walker.running) {
       const tasks = await getJSON("/api/rho/tasks");
-      // prefer the winnable safe-prime puzzle; walk curve tasks (CPU curve walker) otherwise
       const open = tasks.filter((t) => t.status === "open");
-      const task = open.filter((t) => !isEc(t)).sort((a, b) => a.bits - b.bits)[0] || open[0];
+      updateWalkTargets(open);
+      // An explicit selection wins; Auto prefers the winnable safe-prime puzzle, then curves.
+      let task = walker.target ? open.find((t) => String(t.id) === walker.target) : null;
+      if (!task) {
+        if (walker.target) { walker.target = ""; localStorage.removeItem("dlog.walk.target"); }
+        task = open.filter((t) => !isEc(t)).sort((a, b) => a.bits - b.bits)[0] || open[0];
+      }
       if (!task) {
         setWalkState("waiting for a task", "warn");
         if (!walker.solvedNote) $("walk-message").textContent = "No open rho task right now. This tab will start walking as soon as one is created.";

@@ -744,3 +744,5 @@ a.task:hover { background: var(--surface-2); }
 .champions-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin: 10px 0; }
 .champion.mini { display: block; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); text-decoration: none; color: inherit; }
 .champion.mini h2 { font-size: 13px; margin: 2px 0 6px; }
+.walk-select { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; color: var(--muted); }
+.walk-select select { flex: 1; min-width: 0; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }
