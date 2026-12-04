@@ -91,6 +91,32 @@ The dashboard section is *Conjectures*.
 No proposed statement about fall degree or regularity degree of chained-`S₃` systems was proved.
 Nothing found here bears on the disputed `d_F4 ≤ 4` hypothesis.
 
+### Prime-field (F_p) conjectures
+
+A conjecture may set `"field": "Fp"`: p is the least prime ≥ 2^n, the curve is the short
+Weierstrass `y² = x³ + x + 1`, and the factor base is the classic interval
+`{"kind": "interval", "k": ...}` = {2, …, 2^k} of candidate x-coordinates (the standard
+prime-field choice — unlike the binary track's F₂-subspaces). Quantities: `fb_size` and
+`decomp2_count` via Semaev's S₃ for short Weierstrass curves; the degenerate identically-zero
+S₃ counts no targets (one convention, shared by every implementation). Three independent
+implementations agree on the values: `dlog_discovery.primefield` (falsification), the
+browser re-check (`refute-check.js`), and `lean/Semaev/FiniteP.lean` — core-only, no Mathlib,
+so conjecture checks build in seconds. Lean instance statements cap decomp counts at n ≤ 12.
+
+### General proofs (proof_scope = "general")
+
+Next to the decide/native_decide instance portfolio, a worker may submit
+`"proof_scope": "general"` with tactics proving the conjecture's *general* form: ONE
+universally quantified statement `∀ n, lo ≤ n → n ≤ hi → <claim n>` over the full range,
+with the modulus/prime and factor base computed from n by parametric Lean definitions
+(`modulusOf`, `primeOf`, `lowdegFB`, `shiftedFB`, `frobeniusFB`, `intervalFB` — pinned to the
+Python tables by build-time `rfl` examples and tests). The coordinator renders the statement
+itself from the parsed spec (worker-supplied statements are never trusted) and lake-checks
+the tactics with the same axiom whitelist; the proof-tactic allowlist grows `intro`,
+`interval_cases` and bound-variable names, still no identifiers/strings/#-commands. Random
+factor bases have no general form; shifted bases must keep `s + k − 1 < n` over the range.
+General proofs earn **60 points** (vs 30) and are labelled `proved · general`.
+
 ## C. rho-v1: Pollard rho with distinguished points
 
 ### Setup
@@ -174,6 +200,23 @@ passes `encode(x·G) == h`. The dashboard labels these tasks with the curve's di
 shows the same fraction-of-expected-steps bar with an explicit walk-quality caveat; the in-tab
 browser walker skips them (it only has modular arithmetic, no curve math yet). The admin panel
 creates them from the "Rho puzzles" kind selector.
+
+**Curve improvement campaigns.** Each registered curve has its own champion lineage
+(`rho_curve_campaign`), seeded from `dlog_rho.solvers/ec_baseline.py`. Workers claim
+`--rho-kinds ec-improve` (any curve, fewest experiments first) or `improve-<curve>`
+(aliases resolve); the payload carries deterministic public challenges from the curve
+registry and `dlog_rho/brief_ec.md`, which states the telemetry contract: solving is never
+the objective, `solve(G, g, h)` walks a fixed step budget and returns
+`(steps << 32) | distinguished_points`. `compare_generic` reports **group operations per
+walk step** with per-case steps/dps parsed from the child telemetry. Acceptance is
+recomputed by the coordinator from the verifier's per-case counts: mean ops-per-step ratio
+≥ the campaign threshold with its 95% CI (delta method) entirely above 1, verifier ≠ author,
+telemetry sanity `0 < steps ≤ ops` and `dps ≤ steps` (impossible telemetry is a 422, not a
+rejection), and supersession against the per-curve champion, which only moves on acceptance.
+Honest caveat: unlike the safe-prime track, correctness cannot be re-derived for curve cases
+(a solve is ~2^128 ops), so walk counts are self-reported telemetry bounded by the oracle's
+counted operations; high-stakes acceptance would add verified distinguished-point samples.
+The dashboard shows a champion card per curve and suite labels in the experiments table.
 
 **Running a real-curves-only campaign.** The toy safe-prime groups stay in the code on
 purpose: they are the evaluation harness (solver candidates are verified on hidden groups

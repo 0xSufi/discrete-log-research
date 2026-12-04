@@ -93,7 +93,7 @@ Every flag has an environment-variable form, so a worker can be configured entir
 | `DLOG_SANDBOX_IMAGE` | — | `python:3.11-slim` | Docker image for candidate evaluation |
 | `DLOG_LLM_THINKING` | — | `0` | `1` enables model thinking mode; off by default because some models spend the whole token budget reasoning and answer empty |
 
-`--rho-kinds` selects which rho jobs a worker takes (`verify`, `improve`, `dp`); a `--no-llm` worker verifies and walks distinguished points but proposes nothing. Curve tasks (`secp256k1`, `p256`, `p384`) are walked automatically by any rho worker — no extra flag.
+`--rho-kinds` selects which rho jobs a worker takes (`verify`, `improve`, `dp`); a `--no-llm` worker verifies and walks distinguished points but proposes nothing. Curve tasks (`secp256k1`, `p256`, `p384`) are walked automatically by any rho worker — no extra flag. Improvement jobs against the per-curve champions are claimed with `ec-improve` (any curve) or `improve-secp256k1` / `improve-p256` / `improve-p384`; these need an LLM (the payload's `brief_ec.md` explains the `(steps << 32) | dps` telemetry contract).
 
 ## Deterministic local demonstration
 

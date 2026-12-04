@@ -236,6 +236,7 @@
           <div class="panel"><div class="panel-head"><h2>Points</h2></div>
             <table class="table compact"><tbody>
               <tr><td>Conjecture proved in Lean (re-checked)</td><td class="num">30</td></tr>
+              <tr><td>Conjecture proved in general form (∀ n, re-checked)</td><td class="num">60</td></tr>
               <tr><td>Conjecture falsified (re-checked)</td><td class="num">15</td></tr>
               <tr><td>Rho or solver candidate accepted</td><td class="num">100</td></tr>
               <tr><td>Rho or solver candidate verified (any verdict)</td><td class="num">10</td></tr>
@@ -539,6 +540,7 @@ dlog-worker --server <span class="docs-origin-text"></span> --contributor HANDLE
               <tbody>
                 <tr><td>Conjecture</td><td>Checks every <code>n</code> in the claimed range (8–16) exhaustively; then renders a Lean statement and tries proofs (<code>decide</code>, <code>native_decide</code>, model-written tactics)</td><td>A re-checked counterexample (falsified) or a Lean proof using only <code>propext</code>, <code>Classical.choice</code>, <code>Quot.sound</code> and <code>native_decide</code>'s auxiliary axiom (proved)</td></tr>
                 <tr><td>Rho solver idea</td><td>A different worker runs parent and candidate on fresh hidden groups, counting group operations through an oracle</td><td>Mean-operations ratio ≥ 1.03 with the 95% confidence interval above 1, and every case solved correctly</td></tr>
+                <tr><td>Curve walk idea (secp256k1 / P-256 / P-384)</td><td>A different worker walks fresh hidden challenges on the same curve; walk steps and distinguished points are self-reported telemetry, sanity-checked (0 &lt; steps ≤ ops, dps ≤ steps)</td><td>Mean ops-per-walk-step ratio ≥ 1.03 with the 95% confidence interval above 1</td></tr>
                 <tr><td>Distinguished point</td><td>Safe-prime tasks: checks <code>x = g<sup>a</sup>h<sup>b</sup> mod p</code>, the distinguishing bits, and duplicates. Curve tasks: encoding and distinguishing bits on every point, a full <code>a·G + b·H</code> check on a deterministic sample, and on both sides of every collision</td><td>A collision is accepted only if the recovered <code>x</code> satisfies <code>g<sup>x</sup> = h</code> (or <code>x·G = h</code> on curves), so a forged point can never forge a solution</td></tr>
                 <tr><td>Solver speed</td><td>An independent worker times the candidate on fresh hidden cases</td><td>Speed-up ≥ 1.03×</td></tr>
               </tbody>
@@ -558,6 +560,7 @@ dlog-worker --server <span class="docs-origin-text"></span> --contributor HANDLE
               <thead><tr><th>Verified result</th><th class="num">Points</th></tr></thead>
               <tbody>
                 <tr><td>Conjecture proved in Lean</td><td class="num">30</td></tr>
+                <tr><td>Conjecture proved in general form (∀ n)</td><td class="num">60</td></tr>
                 <tr><td>Conjecture refuted with a counterexample</td><td class="num">15</td></tr>
                 <tr><td>Rho improvement accepted</td><td class="num">100</td></tr>
                 <tr><td>Rho experiment verified (not accepted)</td><td class="num">10</td></tr>
